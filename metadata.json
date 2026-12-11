@@ -1,0 +1,6 @@
+{
+  "name": "PaySplit",
+  "description": "Automated salary allocation platform for Nigeria in NGN (Kobo precision) — route confirmed salary into purpose-based Wallets and external Beneficiaries with a double-entry ledger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

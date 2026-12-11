@@ -1,0 +1,840 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Startup connection probe only
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'godsfavourinnocent@gmail.com'
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidKycStatus(status) {
+      return status in [
+        'Not Started',
+        'In Progress',
+        'Pending Review',
+        'Action Required',
+        'Approved',
+        'Rejected',
+        'Re-verification Required'
+      ];
+    }
+
+    function isValidProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'firstName', 'lastName', 'email', 'country',
+          'onboardingCompleted', 'kycStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'firstName', 'lastName', 'email', 'phone', 'country',
+          'onboardingCompleted', 'expectedSalaryDate', 'kycStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+        && data.onboardingCompleted is bool
+        && (!('expectedSalaryDate' in data) || (data.expectedSalaryDate is string && data.expectedSalaryDate.size() <= 20))
+        && data.kycStatus is string && isValidKycStatus(data.kycStatus)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['super_admin', 'admin']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidKycVerification(data) {
+      return data.keys().hasAll([
+          'uid', 'idType', 'maskedIdentifier', 'identifierHash',
+          'livenessStatus', 'status', 'provider', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'idType', 'maskedIdentifier', 'identifierHash',
+          'livenessStatus', 'status', 'provider', 'providerReference',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.idType in ['BVN', 'NIN']
+        && data.maskedIdentifier is string && data.maskedIdentifier.size() >= 4 && data.maskedIdentifier.size() <= 32
+        && data.identifierHash is string && data.identifierHash.size() >= 16 && data.identifierHash.size() <= 128
+        && data.livenessStatus in ['Not Started', 'Passed', 'Failed']
+        && isValidKycStatus(data.status)
+        && data.provider in ['dojah_sandbox', 'assessment_demo']
+        && (!('providerReference' in data) || (data.providerReference is string && data.providerReference.size() <= 128))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalaryAccount(data) {
+      return data.keys().hasAll([
+          'uid', 'bankName', 'accountName', 'accountNumber', 'maskedAccountNumber',
+          'provisioningStatus', 'provider', 'providerReference',
+          'balanceKobo', 'totalReceivedKobo', 'totalAllocatedKobo',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'bankName', 'accountName', 'accountNumber', 'maskedAccountNumber',
+          'provisioningStatus', 'provider', 'providerReference',
+          'balanceKobo', 'totalReceivedKobo', 'totalAllocatedKobo',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 80
+        && data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 120
+        && data.accountNumber is string && data.accountNumber.size() >= 10 && data.accountNumber.size() <= 20
+        && data.maskedAccountNumber is string && data.maskedAccountNumber.size() >= 4 && data.maskedAccountNumber.size() <= 20
+        && data.provisioningStatus in ['Not Provisioned', 'Provisioned', 'Assessment Demo']
+        && data.provider in ['paystack_dva', 'assessment_demo_adapter']
+        && data.providerReference is string && data.providerReference.size() >= 1 && data.providerReference.size() <= 128
+        && data.balanceKobo is int && data.balanceKobo >= 0
+        && data.totalReceivedKobo is int && data.totalReceivedKobo >= 0
+        && data.totalAllocatedKobo is int && data.totalAllocatedKobo >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'name', 'category', 'description',
+          'targetKobo', 'balanceKobo', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'name', 'category', 'description',
+          'targetKobo', 'balanceKobo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.description is string && data.description.size() <= 300
+        && data.targetKobo is int && data.targetKobo >= 0
+        && data.balanceKobo is int && data.balanceKobo >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBeneficiary(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'name', 'category', 'bankName', 'bankCode',
+          'accountNumber', 'maskedAccountNumber', 'accountName', 'narration',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'name', 'category', 'bankName', 'bankCode',
+          'accountNumber', 'maskedAccountNumber', 'accountName', 'narration',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 80
+        && data.bankCode is string && data.bankCode.size() >= 1 && data.bankCode.size() <= 20
+        && data.accountNumber is string && data.accountNumber.size() >= 10 && data.accountNumber.size() <= 20
+        && data.maskedAccountNumber is string && data.maskedAccountNumber.size() >= 4 && data.maskedAccountNumber.size() <= 20
+        && data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 120
+        && data.narration is string && data.narration.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSplitRule(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'name', 'destinationType', 'destinationId',
+          'destinationName', 'allocationMethod', 'allocationValue',
+          'priority', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'name', 'destinationType', 'destinationId',
+          'destinationName', 'allocationMethod', 'allocationValue',
+          'priority', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.destinationType in ['wallet', 'beneficiary']
+        && isValidId(data.destinationId)
+        && data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 120
+        && data.allocationMethod in ['fixed', 'percentage']
+        && data.allocationValue is int && data.allocationValue > 0
+        && (data.allocationMethod == 'fixed' || data.allocationValue <= 10000)
+        && data.priority is int && data.priority >= 1 && data.priority <= 100
+        && data.status in ['active', 'paused']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function destinationExistsAndOwned(data) {
+      return (
+        data.destinationType == 'wallet'
+        && exists(/databases/$(database)/documents/wallets/$(data.destinationId))
+        && get(/databases/$(database)/documents/wallets/$(data.destinationId)).data.uid == data.uid
+      ) || (
+        data.destinationType == 'beneficiary'
+        && exists(/databases/$(database)/documents/beneficiaries/$(data.destinationId))
+        && get(/databases/$(database)/documents/beneficiaries/$(data.destinationId)).data.uid == data.uid
+      );
+    }
+
+    function isValidSalaryPayment(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'reference', 'idempotencyKey', 'amountKobo',
+          'allocatedKobo', 'remainingKobo', 'status', 'provider',
+          'initiatedBy', 'initiatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'reference', 'idempotencyKey', 'amountKobo',
+          'allocatedKobo', 'remainingKobo', 'status', 'provider',
+          'initiatedBy', 'initiatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.reference is string && data.reference.size() >= 4 && data.reference.size() <= 128
+        && data.idempotencyKey is string && data.idempotencyKey.size() >= 4 && data.idempotencyKey.size() <= 128
+        && data.amountKobo is int && data.amountKobo > 0
+        && data.allocatedKobo is int && data.allocatedKobo >= 0 && data.allocatedKobo <= data.amountKobo
+        && data.remainingKobo is int && data.remainingKobo >= 0 && data.remainingKobo <= data.amountKobo
+        && data.status in ['Pending', 'Confirmed', 'Split Completed', 'Partially Split', 'Failed']
+        && data.provider in ['paystack_sandbox', 'assessment_demo']
+        && data.initiatedBy in ['user', 'admin', 'webhook']
+        && isValidId(data.initiatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSplitExecution(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'salaryPaymentId', 'executionType', 'idempotencyKey',
+          'originalSalaryKobo', 'allocatedAmountKobo', 'walletAllocatedKobo',
+          'beneficiaryAllocatedKobo', 'remainingSalaryKobo', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'salaryPaymentId', 'executionType', 'idempotencyKey',
+          'originalSalaryKobo', 'allocatedAmountKobo', 'walletAllocatedKobo',
+          'beneficiaryAllocatedKobo', 'remainingSalaryKobo', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && isValidId(data.salaryPaymentId)
+        && data.executionType in ['automatic', 'manual']
+        && data.idempotencyKey is string && data.idempotencyKey.size() >= 4 && data.idempotencyKey.size() <= 128
+        && data.originalSalaryKobo is int && data.originalSalaryKobo > 0
+        && data.allocatedAmountKobo is int && data.allocatedAmountKobo >= 0
+        && data.walletAllocatedKobo is int && data.walletAllocatedKobo >= 0
+        && data.beneficiaryAllocatedKobo is int && data.beneficiaryAllocatedKobo >= 0
+        && data.remainingSalaryKobo is int && data.remainingSalaryKobo >= 0
+        && data.status in ['Pending', 'Successful', 'Partially Completed', 'Failed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSplitExecutionItem(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'executionId', 'ruleId', 'ruleName',
+          'destinationType', 'destinationId', 'destinationName',
+          'priority', 'allocationMethod', 'allocationValue',
+          'requestedKobo', 'actualKobo', 'availableBeforeKobo', 'availableAfterKobo',
+          'status', 'skipReason', 'transactionReference', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'executionId', 'ruleId', 'ruleName',
+          'destinationType', 'destinationId', 'destinationName',
+          'priority', 'allocationMethod', 'allocationValue',
+          'requestedKobo', 'actualKobo', 'availableBeforeKobo', 'availableAfterKobo',
+          'status', 'skipReason', 'transactionReference', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && isValidId(data.executionId)
+        && isValidId(data.ruleId)
+        && data.ruleName is string && data.ruleName.size() >= 1 && data.ruleName.size() <= 80
+        && data.destinationType in ['wallet', 'beneficiary']
+        && isValidId(data.destinationId)
+        && data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 120
+        && data.priority is int && data.priority >= 1 && data.priority <= 100
+        && data.allocationMethod in ['fixed', 'percentage']
+        && data.allocationValue is int && data.allocationValue > 0
+        && data.requestedKobo is int && data.requestedKobo >= 0
+        && data.actualKobo is int && data.actualKobo >= 0
+        && data.availableBeforeKobo is int && data.availableBeforeKobo >= 0
+        && data.availableAfterKobo is int && data.availableAfterKobo >= 0
+        && data.status in ['Successful', 'Pending', 'Failed', 'Skipped']
+        && data.skipReason is string && data.skipReason.size() <= 200
+        && data.transactionReference is string && data.transactionReference.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'reference', 'idempotencyKey', 'category', 'direction',
+          'amountKobo', 'destinationName', 'destinationType', 'destinationId',
+          'executionId', 'paymentId', 'status', 'providerReference', 'narration',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'reference', 'idempotencyKey', 'category', 'direction',
+          'amountKobo', 'destinationName', 'destinationType', 'destinationId',
+          'executionId', 'paymentId', 'status', 'providerReference', 'narration',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.reference is string && data.reference.size() >= 4 && data.reference.size() <= 128
+        && data.idempotencyKey is string && data.idempotencyKey.size() >= 4 && data.idempotencyKey.size() <= 128
+        && data.category in ['salary_received', 'wallet_allocation', 'beneficiary_transfer', 'wallet_to_salary', 'reversal']
+        && data.direction in ['credit', 'debit']
+        && data.amountKobo is int && data.amountKobo > 0
+        && data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 120
+        && data.destinationType in ['salary_account', 'wallet', 'beneficiary', 'external']
+        && data.destinationId is string && data.destinationId.size() >= 1 && data.destinationId.size() <= 128
+        && data.executionId is string && data.executionId.size() <= 128
+        && data.paymentId is string && data.paymentId.size() <= 128
+        && data.status in ['Pending', 'Successful', 'Failed', 'Reversed']
+        && data.providerReference is string && data.providerReference.size() <= 128
+        && data.narration is string && data.narration.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerAccount(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'accountType', 'linkedId', 'name', 'balanceKobo', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'accountType', 'linkedId', 'name', 'balanceKobo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.accountType in ['external_clearing', 'salary_collection', 'wallet', 'beneficiary_settlement', 'reversal_suspense']
+        && data.linkedId is string && data.linkedId.size() >= 1 && data.linkedId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.balanceKobo is int
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'journalReference', 'transactionReference',
+          'debitAccountId', 'creditAccountId', 'amountKobo',
+          'entryType', 'description', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'journalReference', 'transactionReference',
+          'debitAccountId', 'creditAccountId', 'amountKobo',
+          'entryType', 'description', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.journalReference is string && data.journalReference.size() >= 4 && data.journalReference.size() <= 128
+        && data.transactionReference is string && data.transactionReference.size() >= 4 && data.transactionReference.size() <= 128
+        && isValidId(data.debitAccountId)
+        && isValidId(data.creditAccountId)
+        && data.debitAccountId != data.creditAccountId
+        && data.amountKobo is int && data.amountKobo > 0
+        && data.entryType in ['salary_received', 'wallet_allocation', 'beneficiary_transfer', 'wallet_to_salary', 'reversal']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'uid', 'dedupeKey', 'eventType', 'title',
+          'message', 'read', 'emailSent', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'dedupeKey', 'eventType', 'title',
+          'message', 'read', 'emailSent', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.dedupeKey is string && data.dedupeKey.size() >= 1 && data.dedupeKey.size() <= 160
+        && data.eventType in ['welcome_verification', 'kyc_result', 'salary_received', 'disbursement_receipt', 'failed_transfer', 'monthly_summary']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.read is bool
+        && data.emailSent is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'adminUid', 'adminEmail', 'action', 'targetUid',
+          'amountKobo', 'providerReference', 'outcome', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'adminUid', 'adminEmail', 'action', 'targetUid',
+          'amountKobo', 'providerReference', 'outcome', 'details', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.adminUid)
+        && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 160
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && isValidId(data.targetUid)
+        && data.amountKobo is int && data.amountKobo >= 0
+        && data.providerReference is string && data.providerReference.size() <= 128
+        && data.outcome is string && data.outcome.size() >= 1 && data.outcome.size() <= 80
+        && data.details is string && data.details.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /profiles/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidProfile(incoming())
+        && incoming().uid == uid
+        && incoming().kycStatus == 'Not Started'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'firstName', 'lastName', 'phone', 'country',
+              'onboardingCompleted', 'expectedSalaryDate', 'kycStatus', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (request.auth.token.email == 'godsfavourinnocent@gmail.com' && isOwner(uid))
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    match /kycVerifications/{kycId} {
+      allow get: if isValidId(kycId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(kycId)
+        && isValidKycVerification(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(kycId)
+        && isValidKycVerification(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && existing().status != 'Approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'idType', 'maskedIdentifier', 'identifierHash', 'livenessStatus',
+              'status', 'provider', 'providerReference', 'rejectionReason', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /salaryAccounts/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidSalaryAccount(incoming())
+        && incoming().uid == uid
+        && incoming().balanceKobo == 0
+        && incoming().totalReceivedKobo == 0
+        && incoming().totalAllocatedKobo == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidSalaryAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'bankName', 'accountName', 'accountNumber', 'maskedAccountNumber',
+              'provisioningStatus', 'provider', 'providerReference',
+              'balanceKobo', 'totalReceivedKobo', 'totalAllocatedKobo', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /wallets/{walletId} {
+      allow get: if isValidId(walletId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(walletId)
+        && isValidWallet(incoming())
+        && incoming().id == walletId
+        && incoming().uid == request.auth.uid
+        && incoming().balanceKobo == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(walletId)
+        && isValidWallet(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'targetKobo', 'balanceKobo', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(walletId)
+        && (isOwner(existing().uid) || isAdmin())
+        && existing().balanceKobo == 0;
+    }
+
+    match /beneficiaries/{beneficiaryId} {
+      allow get: if isValidId(beneficiaryId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(beneficiaryId)
+        && isValidBeneficiary(incoming())
+        && incoming().id == beneficiaryId
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(beneficiaryId)
+        && isValidBeneficiary(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'bankName', 'bankCode', 'accountNumber',
+              'maskedAccountNumber', 'accountName', 'narration', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(beneficiaryId)
+        && (isOwner(existing().uid) || isAdmin());
+    }
+
+    match /splitRules/{ruleId} {
+      allow get: if isValidId(ruleId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(ruleId)
+        && isValidSplitRule(incoming())
+        && incoming().id == ruleId
+        && incoming().uid == request.auth.uid
+        && ruleId == (request.auth.uid + '_' + incoming().destinationType + '_' + incoming().destinationId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && destinationExistsAndOwned(incoming());
+      allow update: if isVerifiedUser()
+        && isValidId(ruleId)
+        && isValidSplitRule(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().destinationType == existing().destinationType
+        && incoming().destinationId == existing().destinationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'destinationName', 'allocationMethod', 'allocationValue',
+              'priority', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(ruleId)
+        && (isOwner(existing().uid) || isAdmin());
+    }
+
+    match /salaryPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(paymentId)
+        && isValidSalaryPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(incoming().uid) && incoming().initiatedBy == 'user' && incoming().initiatedByUid == request.auth.uid)
+          || (isAdmin() && incoming().initiatedByUid == request.auth.uid)
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(paymentId)
+        && isValidSalaryPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().reference == existing().reference
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().amountKobo == existing().amountKobo
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && !(existing().status in ['Split Completed', 'Failed'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'allocatedKobo', 'remainingKobo', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /splitExecutions/{executionId} {
+      allow get: if isValidId(executionId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(executionId)
+        && isValidSplitExecution(incoming())
+        && incoming().id == executionId
+        && (isOwner(incoming().uid) || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/salaryPayments/$(incoming().salaryPaymentId));
+      allow update: if isVerifiedUser()
+        && isValidId(executionId)
+        && isValidSplitExecution(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().salaryPaymentId == existing().salaryPaymentId
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && existing().status == 'Pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'allocatedAmountKobo', 'walletAllocatedKobo', 'beneficiaryAllocatedKobo',
+              'remainingSalaryKobo', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /splitExecutionItems/{itemId} {
+      allow get: if isValidId(itemId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidSplitExecutionItem(incoming())
+        && incoming().id == itemId
+        && (isOwner(incoming().uid) || isAdmin())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/splitExecutions/$(incoming().executionId));
+      allow update, delete: if false;
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(txId)
+        && isValidTransaction(incoming())
+        && incoming().id == txId
+        && (isOwner(incoming().uid) || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(txId)
+        && isValidTransaction(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().reference == existing().reference
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().amountKobo == existing().amountKobo
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && !(existing().status in ['Failed', 'Reversed'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'providerReference', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /ledgerAccounts/{accountId} {
+      allow get: if isValidId(accountId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(accountId)
+        && isValidLedgerAccount(incoming())
+        && incoming().id == accountId
+        && (isOwner(incoming().uid) || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(accountId)
+        && isValidLedgerAccount(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().accountType == existing().accountType
+        && incoming().linkedId == existing().linkedId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'balanceKobo', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /ledgerEntries/{entryId} {
+      allow get: if isValidId(entryId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidLedgerEntry(incoming())
+        && incoming().id == entryId
+        && (isOwner(incoming().uid) || isAdmin())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && (isOwner(incoming().uid) || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().dedupeKey == existing().dedupeKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(notificationId)
+        && (isOwner(existing().uid) || isAdmin());
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().adminUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

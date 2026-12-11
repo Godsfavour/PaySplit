@@ -1,0 +1,380 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "Customer profile, onboarding state, expected salary date, and normalized KYC status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "onboardingCompleted": { "type": "boolean" },
+        "expectedSalaryDate": { "type": "string", "maxLength": 20 },
+        "kycStatus": {
+          "type": "string",
+          "enum": [
+            "Not Started",
+            "In Progress",
+            "Pending Review",
+            "Action Required",
+            "Approved",
+            "Rejected",
+            "Re-verification Required"
+          ]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "firstName", "lastName", "email", "country", "onboardingCompleted", "kycStatus", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized PaySplit administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "KycVerification": {
+      "title": "KycVerification",
+      "description": "Identity verification record storing masked identifier and verification status without raw PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idType": { "type": "string", "enum": ["BVN", "NIN"] },
+        "maskedIdentifier": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "identifierHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "livenessStatus": { "type": "string", "enum": ["Not Started", "Passed", "Failed"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Not Started",
+            "In Progress",
+            "Pending Review",
+            "Action Required",
+            "Approved",
+            "Rejected",
+            "Re-verification Required"
+          ]
+        },
+        "provider": { "type": "string", "enum": ["dojah_sandbox", "assessment_demo"] },
+        "providerReference": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "idType", "maskedIdentifier", "identifierHash", "livenessStatus", "status", "provider", "createdAt", "updatedAt"]
+    },
+    "SalaryAccount": {
+      "title": "SalaryAccount",
+      "description": "Dedicated Nigerian salary collection virtual account and authoritative NGN balance in Kobo.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bankName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "accountName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "accountNumber": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "maskedAccountNumber": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "provisioningStatus": { "type": "string", "enum": ["Not Provisioned", "Provisioned", "Assessment Demo"] },
+        "provider": { "type": "string", "enum": ["paystack_dva", "assessment_demo_adapter"] },
+        "providerReference": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "balanceKobo": { "type": "integer" },
+        "totalReceivedKobo": { "type": "integer" },
+        "totalAllocatedKobo": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "bankName", "accountName", "accountNumber", "maskedAccountNumber", "provisioningStatus", "provider", "providerReference", "balanceKobo", "totalReceivedKobo", "totalAllocatedKobo", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Purpose-based NGN savings wallet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "description": { "type": "string", "maxLength": 300 },
+        "targetKobo": { "type": "integer" },
+        "balanceKobo": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "category", "description", "targetKobo", "balanceKobo", "createdAt", "updatedAt"]
+    },
+    "Beneficiary": {
+      "title": "Beneficiary",
+      "description": "External Nigerian bank beneficiary for automated salary disbursements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "bankName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bankCode": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "accountNumber": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "maskedAccountNumber": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "accountName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "narration": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "category", "bankName", "bankCode", "accountNumber", "maskedAccountNumber", "accountName", "narration", "createdAt", "updatedAt"]
+    },
+    "SplitRule": {
+      "title": "SplitRule",
+      "description": "Priority-ordered allocation rule targeting one Wallet or Beneficiary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "destinationType": { "type": "string", "enum": ["wallet", "beneficiary"] },
+        "destinationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "destinationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "allocationMethod": { "type": "string", "enum": ["fixed", "percentage"] },
+        "allocationValue": { "type": "integer" },
+        "priority": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "destinationType", "destinationId", "destinationName", "allocationMethod", "allocationValue", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "SalaryPayment": {
+      "title": "SalaryPayment",
+      "description": "Confirmed or pending incoming salary deposit into a user's salary account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reference": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "amountKobo": { "type": "integer" },
+        "allocatedKobo": { "type": "integer" },
+        "remainingKobo": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Pending", "Confirmed", "Split Completed", "Partially Split", "Failed"] },
+        "provider": { "type": "string", "enum": ["paystack_sandbox", "assessment_demo"] },
+        "initiatedBy": { "type": "string", "enum": ["user", "admin", "webhook"] },
+        "initiatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "reference", "idempotencyKey", "amountKobo", "allocatedKobo", "remainingKobo", "status", "provider", "initiatedBy", "initiatedByUid", "createdAt", "updatedAt"]
+    },
+    "SplitExecution": {
+      "title": "SplitExecution",
+      "description": "Record of an automatic or manual salary split run.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salaryPaymentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "executionType": { "type": "string", "enum": ["automatic", "manual"] },
+        "idempotencyKey": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "originalSalaryKobo": { "type": "integer" },
+        "allocatedAmountKobo": { "type": "integer" },
+        "walletAllocatedKobo": { "type": "integer" },
+        "beneficiaryAllocatedKobo": { "type": "integer" },
+        "remainingSalaryKobo": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Pending", "Successful", "Partially Completed", "Failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "salaryPaymentId", "executionType", "idempotencyKey", "originalSalaryKobo", "allocatedAmountKobo", "walletAllocatedKobo", "beneficiaryAllocatedKobo", "remainingSalaryKobo", "status", "createdAt", "updatedAt"]
+    },
+    "SplitExecutionItem": {
+      "title": "SplitExecutionItem",
+      "description": "Immutable line-item breakdown for a single rule inside a split execution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "executionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ruleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ruleName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "destinationType": { "type": "string", "enum": ["wallet", "beneficiary"] },
+        "destinationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "destinationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "priority": { "type": "integer" },
+        "allocationMethod": { "type": "string", "enum": ["fixed", "percentage"] },
+        "allocationValue": { "type": "integer" },
+        "requestedKobo": { "type": "integer" },
+        "actualKobo": { "type": "integer" },
+        "availableBeforeKobo": { "type": "integer" },
+        "availableAfterKobo": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Successful", "Pending", "Failed", "Skipped"] },
+        "skipReason": { "type": "string", "maxLength": 200 },
+        "transactionReference": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "executionId", "ruleId", "ruleName", "destinationType", "destinationId", "destinationName", "priority", "allocationMethod", "allocationValue", "requestedKobo", "actualKobo", "availableBeforeKobo", "availableAfterKobo", "status", "skipReason", "transactionReference", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial transaction ledger view with unique reference and reconciliation status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reference": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["salary_received", "wallet_allocation", "beneficiary_transfer", "wallet_to_salary", "reversal"] },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "amountKobo": { "type": "integer" },
+        "destinationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "destinationType": { "type": "string", "enum": ["salary_account", "wallet", "beneficiary", "external"] },
+        "destinationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "executionId": { "type": "string", "maxLength": 128 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Pending", "Successful", "Failed", "Reversed"] },
+        "providerReference": { "type": "string", "maxLength": 128 },
+        "narration": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "reference", "idempotencyKey", "category", "direction", "amountKobo", "destinationName", "destinationType", "destinationId", "executionId", "paymentId", "status", "providerReference", "narration", "createdAt", "updatedAt"]
+    },
+    "LedgerAccount": {
+      "title": "LedgerAccount",
+      "description": "Double-entry chart of accounts entity for a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountType": { "type": "string", "enum": ["external_clearing", "salary_collection", "wallet", "beneficiary_settlement", "reversal_suspense"] },
+        "linkedId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "balanceKobo": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "accountType", "linkedId", "name", "balanceKobo", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable double-entry journal line balancing debit and credit accounts in Kobo.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalReference": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "transactionReference": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "debitAccountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creditAccountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amountKobo": { "type": "integer" },
+        "entryType": { "type": "string", "enum": ["salary_received", "wallet_allocation", "beneficiary_transfer", "wallet_to_salary", "reversal"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "journalReference", "transactionReference", "debitAccountId", "creditAccountId", "amountKobo", "entryType", "description", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Deduplicated in-app and email-tracked notification event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "eventType": { "type": "string", "enum": ["welcome_verification", "kyc_result", "salary_received", "disbursement_receipt", "failed_transfer", "monthly_summary"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "emailSent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "dedupeKey", "eventType", "title", "message", "read", "emailSent", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable administrative action audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amountKobo": { "type": "integer" },
+        "providerReference": { "type": "string", "maxLength": 128 },
+        "outcome": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adminUid", "adminEmail", "action", "targetUid", "amountKobo", "providerReference", "outcome", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{uid}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Customer profile records isolated per authenticated user or admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized PaySplit administrator allowlist."
+    },
+    "/kycVerifications/{kycId}": {
+      "schema": { "$ref": "#/entities/KycVerification" },
+      "description": "KYC verification records with masked identifiers."
+    },
+    "/salaryAccounts/{uid}": {
+      "schema": { "$ref": "#/entities/SalaryAccount" },
+      "description": "Dedicated NGN salary collection accounts."
+    },
+    "/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Purpose-based NGN savings wallets."
+    },
+    "/beneficiaries/{beneficiaryId}": {
+      "schema": { "$ref": "#/entities/Beneficiary" },
+      "description": "External Nigerian bank beneficiaries."
+    },
+    "/splitRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/SplitRule" },
+      "description": "Priority-ordered split rules uniquely keyed per destination."
+    },
+    "/salaryPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SalaryPayment" },
+      "description": "Confirmed and pending incoming salary payments."
+    },
+    "/splitExecutions/{executionId}": {
+      "schema": { "$ref": "#/entities/SplitExecution" },
+      "description": "Automatic and manual salary split execution headers."
+    },
+    "/splitExecutionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/SplitExecutionItem" },
+      "description": "Immutable rule-level outcomes for each split execution."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Searchable financial transaction records."
+    },
+    "/ledgerAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/LedgerAccount" },
+      "description": "Double-entry ledger accounts."
+    },
+    "/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Immutable double-entry journal postings."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Deduplicated user notification items."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable administrative audit logs."
+    }
+  }
+}
