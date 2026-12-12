@@ -173,7 +173,13 @@ function extractDojahError(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== 'object') return fallback;
   const obj = payload as Record<string, unknown>;
   if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim();
+  if (obj.error && typeof obj.error === 'object') {
+    const nested = obj.error as Record<string, unknown>;
+    if (typeof nested.message === 'string' && nested.message.trim()) return nested.message.trim();
+    if (typeof nested.error === 'string' && nested.error.trim()) return nested.error.trim();
+  }
   if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+  if (typeof obj.detail === 'string' && obj.detail.trim()) return obj.detail.trim();
   return fallback;
 }
 
@@ -369,10 +375,15 @@ async function startServer() {
       }
 
       if (!lookupResult.ok || !lookupResult.data?.entity) {
-        const msg = extractDojahError(
+        const rawErr = extractDojahError(
           lookupResult.data,
-          `Dojah ${idType} lookup failed. Please confirm your 11-digit ${idType} and try again.`,
+          `Dojah ${idType} lookup failed (HTTP ${lookupResult.status}). Please confirm your 11-digit ${idType} and try again.`,
         );
+        const msg =
+          lookupResult.status === 401
+            ? `Dojah authentication failed (${rawErr}). Verify DOJAH_APP_ID, DOJAH_SECRET_KEY, and DOJAH_BASE_URL (use https://sandbox.dojah.io for sandbox keys).`
+            : rawErr;
+        console.warn(`[Dojah] ${idType} lookup failed (${lookupResult.status} on ${config.baseUrl}): ${rawErr}`);
         res.status(lookupResult.status >= 500 ? 502 : 422).json({ error: msg });
         return;
       }
@@ -382,6 +393,7 @@ async function startServer() {
         entity.phone_number1 ??
           entity.phone_number ??
           entity.telephoneno ??
+          entity.mobile ??
           entity.phone_number2 ??
           entity.phone ??
           phone ??
@@ -421,8 +433,9 @@ async function startServer() {
       if (!otpResult.ok || !otpReferenceId) {
         const otpErr = extractDojahError(
           otpResult.data,
-          'Unable to send OTP SMS via Dojah Messaging. Check your Dojah SMS balance and sender ID.',
+          `Unable to send OTP SMS via Dojah Messaging (HTTP ${otpResult.status}). Check your Dojah SMS wallet balance and registered DOJAH_OTP_SENDER_ID.`,
         );
+        console.warn(`[Dojah] SMS OTP dispatch failed (${otpResult.status}): ${otpErr}`);
         res.status(otpResult.status >= 500 ? 502 : 422).json({ error: otpErr });
         return;
       }
@@ -459,8 +472,10 @@ async function startServer() {
         identifierHash,
         provider: config.providerMode,
       });
-    } catch {
-      res.status(500).json({ error: 'Unable to initiate Nigerian identity verification with Dojah.' });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Unexpected network error';
+      console.error('[Dojah] Nigerian KYC initiation error:', detail);
+      res.status(500).json({ error: `Unable to reach Dojah verification service (${detail}).` });
     }
   });
 

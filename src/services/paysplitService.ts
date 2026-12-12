@@ -812,8 +812,9 @@ export async function processConfirmedSalaryPaymentAndSplit(params: {
   idempotencyKey: string;
   transferOutcomeOverrides?: Record<string, 'Successful' | 'Pending' | 'Failed'>;
 }): Promise<{ paymentId: string; executionId: string; calculation: ReturnType<typeof calculateSplitAllocation> }> {
-  const paymentId = `pay_${params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`;
-  const executionId = `exec_auto_${params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 44)}`;
+  const safeIdemp = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '');
+  const paymentId = `pay_${params.targetUid}_${safeIdemp.slice(0, 40)}`;
+  const executionId = `exec_auto_${params.targetUid}_${safeIdemp.slice(0, 36)}`;
 
   try {
     // Load active split rules & wallets before transaction
@@ -1150,7 +1151,8 @@ export async function executeManualRunNow(params: {
   idempotencyKey: string;
   transferOutcomeOverrides?: Record<string, 'Successful' | 'Pending' | 'Failed'>;
 }): Promise<{ executionId: string; calculation: ReturnType<typeof calculateSplitAllocation> }> {
-  const executionId = `exec_man_${params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 44)}`;
+  const safeIdemp = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '');
+  const executionId = `exec_man_${params.uid}_${safeIdemp.slice(0, 36)}`;
 
   try {
     const [rulesSnap, paymentsSnap, salaryAcctSnap] = await Promise.all([

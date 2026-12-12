@@ -28,4 +28,10 @@ describe('Firestore Security Rules & Blueprint Synchronicity', () => {
     expect(rulesText).toContain('allow update, delete: if false;');
     expect(rulesText).toContain('match /adminAuditLogs/{logId}');
   });
+
+  it('guards allow get when resource == null on deterministic owner-scoped documents', () => {
+    expect(rulesText).toContain('resource == null && isOwner(kycId)');
+    expect(rulesText).toContain("ruleId.matches('^' + request.auth.uid + '_(wallet|beneficiary)_[a-zA-Z0-9_\\\\-]+$')");
+    expect(rulesText).toContain("notificationId.matches('^notif_' + request.auth.uid + '_[a-zA-Z0-9_\\\\-]+$')");
+  });
 });
