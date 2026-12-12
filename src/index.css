@@ -26,3 +26,17 @@
     font-variant-numeric: tabular-nums;
   }
 }
+
+@layer components {
+  .progress-striped-dark {
+    background-color: #0F172A;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      #0F172A,
+      #0F172A 6px,
+      #273244 6px,
+      #273244 12px
+    );
+  }
+}
+

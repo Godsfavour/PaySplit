@@ -16,12 +16,14 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { authFetch, db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
-import { maskAccountNumber, maskIdentityNumber } from '../domain/currency.ts';
+import { maskAccountNumber } from '../domain/currency.ts';
 import { buildBalancedLedgerEntry, buildReversalLedgerEntry } from '../domain/ledger.ts';
 import { calculateSplitAllocation } from '../domain/splitEngine.ts';
 import type {
   AdminAuditLog,
   Beneficiary,
+  KycIdType,
+  KycProvider,
   KycStatus,
   KycVerification,
   LedgerAccount,
@@ -35,6 +37,7 @@ import type {
   TransactionRecord,
   UserProfile,
   Wallet,
+  WalletAccentColor,
 } from '../domain/types.ts';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'godsfavourinnocent@gmail.com';
@@ -42,13 +45,6 @@ export const BOOTSTRAP_ADMIN_EMAIL = 'godsfavourinnocent@gmail.com';
 function createClientId(prefix: string): string {
   const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   return `${prefix}_${rand}`;
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
@@ -134,7 +130,23 @@ export async function ensureUserProfile(
 
 export async function updateUserProfile(
   uid: string,
-  updates: Partial<Pick<UserProfile, 'firstName' | 'lastName' | 'phone' | 'country' | 'expectedSalaryDate' | 'onboardingCompleted'>>,
+  updates: Partial<
+    Pick<
+      UserProfile,
+      | 'firstName'
+      | 'lastName'
+      | 'phone'
+      | 'phoneCountryCode'
+      | 'photoDataUrl'
+      | 'country'
+      | 'expectedSalaryDate'
+      | 'employerName'
+      | 'expectedMonthlySalaryKobo'
+      | 'passwordUpdatedAt'
+      | 'notificationPreferences'
+      | 'onboardingCompleted'
+    >
+  >,
 ): Promise<void> {
   const path = `profiles/${uid}`;
   try {
@@ -147,69 +159,167 @@ export async function updateUserProfile(
   }
 }
 
-export async function submitKycVerification(
-  uid: string,
-  input: { idType: 'BVN' | 'NIN'; identifier: string; livenessConfirmed: boolean; fullName: string },
-): Promise<KycVerification> {
+export async function initiateNigerianKyc(input: {
+  idType: 'BVN' | 'NIN';
+  identifier: string;
+  phone?: string;
+}): Promise<{
+  sessionId: string;
+  maskedPhone: string;
+  maskedIdentifier: string;
+  identifierHash: string;
+  provider: KycProvider;
+}> {
   const digits = input.identifier.replace(/\D/g, '');
   if (digits.length !== 11) {
     throw new Error(`${input.idType} must be exactly 11 digits.`);
   }
-  const maskedIdentifier = maskIdentityNumber(digits);
-  const identifierHash = await sha256Hex(`${uid}:${input.idType}:${digits}`);
 
-  const response = await authFetch('/api/providers/dojah/verify', {
+  const response = await authFetch('/api/providers/dojah/nigeria/initiate', {
     method: 'POST',
     body: JSON.stringify({
       idType: input.idType,
       identifier: digits,
-      livenessConfirmed: input.livenessConfirmed,
-      fullName: input.fullName,
+      phone: input.phone,
     }),
   });
 
   if (!response.ok) {
     const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'Identity verification failed.');
+    throw new Error(errBody.error || `Unable to verify ${input.idType} with Dojah.`);
+  }
+
+  return (await response.json()) as {
+    sessionId: string;
+    maskedPhone: string;
+    maskedIdentifier: string;
+    identifierHash: string;
+    provider: KycProvider;
+  };
+}
+
+export async function verifyDojahOtp(input: { sessionId: string; code: string }): Promise<{ verified: boolean }> {
+  const cleanCode = input.code.replace(/\D/g, '');
+  if (cleanCode.length !== 6) {
+    throw new Error('Enter the 6-digit verification code sent to your phone.');
+  }
+
+  const response = await authFetch('/api/providers/dojah/otp/verify', {
+    method: 'POST',
+    body: JSON.stringify({
+      sessionId: input.sessionId,
+      code: cleanCode,
+    }),
+  });
+
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'OTP validation failed.');
+  }
+
+  return (await response.json()) as { verified: boolean };
+}
+
+export async function resendDojahOtp(sessionId: string): Promise<{ sent: boolean; maskedPhone: string }> {
+  const response = await authFetch('/api/providers/dojah/otp/resend', {
+    method: 'POST',
+    body: JSON.stringify({ sessionId }),
+  });
+
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Unable to resend verification code.');
+  }
+
+  return (await response.json()) as { sent: boolean; maskedPhone: string };
+}
+
+export async function analyzeInternationalDocument(input: {
+  idType: 'PASSPORT' | 'DRIVERS_LICENSE';
+  imageBase64: string;
+}): Promise<{
+  sessionId: string;
+  maskedIdentifier: string;
+  identifierHash: string;
+  provider: KycProvider;
+}> {
+  const response = await authFetch('/api/providers/dojah/document/analyze', {
+    method: 'POST',
+    body: JSON.stringify({
+      idType: input.idType,
+      imageBase64: input.imageBase64,
+    }),
+  });
+
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Document analysis failed.');
+  }
+
+  return (await response.json()) as {
+    sessionId: string;
+    maskedIdentifier: string;
+    identifierHash: string;
+    provider: KycProvider;
+  };
+}
+
+export async function completeDojahBiometricLiveness(
+  uid: string,
+  input: { sessionId: string; selfieBase64: string },
+): Promise<KycVerification> {
+  const response = await authFetch('/api/providers/dojah/liveness', {
+    method: 'POST',
+    body: JSON.stringify({
+      sessionId: input.sessionId,
+      selfieBase64: input.selfieBase64,
+    }),
+  });
+
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Biometric liveness verification failed.');
   }
 
   const providerResult = (await response.json()) as {
     verified: boolean;
     status: KycStatus;
-    provider: 'dojah_sandbox' | 'assessment_demo';
+    livenessStatus: 'Passed' | 'Failed';
+    idType: KycIdType;
+    maskedIdentifier: string;
+    identifierHash: string;
+    provider: KycProvider;
     providerReference: string;
-    rejectionReason?: string;
   };
 
   const kycPath = `kycVerifications/${uid}`;
   try {
     const kycRef = doc(db, 'kycVerifications', uid);
     const existingSnap = await getDoc(kycRef);
-    const livenessStatus = input.livenessConfirmed ? 'Passed' : 'Failed';
 
     if (existingSnap.exists()) {
       await updateDoc(kycRef, {
-        idType: input.idType,
-        maskedIdentifier,
-        identifierHash,
-        livenessStatus,
+        idType: providerResult.idType,
+        maskedIdentifier: providerResult.maskedIdentifier,
+        identifierHash: providerResult.identifierHash,
+        livenessStatus: providerResult.livenessStatus,
         status: providerResult.status,
         provider: providerResult.provider,
         providerReference: providerResult.providerReference,
-        rejectionReason: providerResult.rejectionReason ?? '',
+        rejectionReason: '',
         updatedAt: serverTimestamp(),
       });
     } else {
       await setDoc(kycRef, {
         uid,
-        idType: input.idType,
-        maskedIdentifier,
-        identifierHash,
-        livenessStatus,
+        idType: providerResult.idType,
+        maskedIdentifier: providerResult.maskedIdentifier,
+        identifierHash: providerResult.identifierHash,
+        livenessStatus: providerResult.livenessStatus,
         status: providerResult.status,
         provider: providerResult.provider,
         providerReference: providerResult.providerReference,
-        rejectionReason: providerResult.rejectionReason ?? '',
+        rejectionReason: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -221,14 +331,18 @@ export async function submitKycVerification(
       updatedAt: serverTimestamp(),
     });
 
+    const readableIdType =
+      providerResult.idType === 'DRIVERS_LICENSE'
+        ? "Driver's License"
+        : providerResult.idType === 'PASSPORT'
+          ? 'International Passport'
+          : providerResult.idType;
+
     await createDeduplicatedNotification(uid, {
       dedupeKey: `kyc_${providerResult.providerReference}`,
       eventType: 'kyc_result',
       title: `Identity Verification: ${providerResult.status}`,
-      message:
-        providerResult.status === 'Approved'
-          ? `Your ${input.idType} (${maskedIdentifier}) and liveness check passed. You can now provision your dedicated salary account.`
-          : `Your ${input.idType} (${maskedIdentifier}) verification status is ${providerResult.status}.`,
+      message: `Your ${readableIdType} (${providerResult.maskedIdentifier}) and biometric liveness check passed. You can now provision your dedicated salary account.`,
       emailSent: true,
     });
 
@@ -371,7 +485,13 @@ export async function resolveNigerianBankAccount(accountNumber: string, bankCode
 
 export async function createWallet(
   uid: string,
-  input: { name: string; category: string; description: string; targetKobo: number },
+  input: {
+    name: string;
+    category: string;
+    description?: string;
+    targetKobo: number;
+    accentColor?: WalletAccentColor;
+  },
 ): Promise<Wallet> {
   const id = createClientId('wal');
   try {
@@ -381,9 +501,10 @@ export async function createWallet(
       uid,
       name: input.name.trim(),
       category: input.category,
-      description: input.description.trim(),
+      description: (input.description ?? '').trim(),
       targetKobo: input.targetKobo,
       balanceKobo: 0,
+      accentColor: input.accentColor ?? 'blue',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -410,14 +531,21 @@ export async function createWallet(
 
 export async function updateWallet(
   walletId: string,
-  updates: { name: string; category: string; description: string; targetKobo: number },
+  updates: {
+    name: string;
+    category: string;
+    description?: string;
+    targetKobo: number;
+    accentColor?: WalletAccentColor;
+  },
 ): Promise<void> {
   try {
     await updateDoc(doc(db, 'wallets', walletId), {
       name: updates.name.trim(),
       category: updates.category,
-      description: updates.description.trim(),
+      description: (updates.description ?? '').trim(),
       targetKobo: updates.targetKobo,
+      ...(updates.accentColor ? { accentColor: updates.accentColor } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -477,6 +605,39 @@ export async function deleteBeneficiary(beneficiaryId: string): Promise<void> {
     await deleteDoc(doc(db, 'beneficiaries', beneficiaryId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `beneficiaries/${beneficiaryId}`);
+  }
+}
+
+export async function updateBeneficiary(
+  beneficiaryId: string,
+  input: {
+    name: string;
+    category: string;
+    bankName: string;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    narration: string;
+  },
+): Promise<void> {
+  const digits = input.accountNumber.replace(/\D/g, '');
+  if (digits.length !== 10) {
+    throw new Error('Nigerian bank account number must be 10 digits.');
+  }
+  try {
+    await updateDoc(doc(db, 'beneficiaries', beneficiaryId), {
+      name: input.name.trim(),
+      category: input.category,
+      bankName: input.bankName,
+      bankCode: input.bankCode,
+      accountNumber: digits,
+      maskedAccountNumber: maskAccountNumber(digits),
+      accountName: input.accountName.trim(),
+      narration: input.narration.trim(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `beneficiaries/${beneficiaryId}`);
   }
 }
 
@@ -1419,8 +1580,17 @@ export async function reconcileOrReverseTransaction(
 
 export async function loadAdminOverviewData() {
   try {
-    const [profilesSnap, paymentsSnap, executionsSnap, auditSnap] = await Promise.all([
+    const [
+      profilesSnap,
+      kycSnap,
+      salaryAccountsSnap,
+      paymentsSnap,
+      executionsSnap,
+      auditSnap,
+    ] = await Promise.all([
       getDocs(query(collection(db, 'profiles'), orderBy('createdAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'kycVerifications'), limit(100))),
+      getDocs(query(collection(db, 'salaryAccounts'), limit(100))),
       getDocs(query(collection(db, 'salaryPayments'), orderBy('createdAt', 'desc'), limit(100))),
       getDocs(query(collection(db, 'splitExecutions'), orderBy('createdAt', 'desc'), limit(100))),
       getDocs(query(collection(db, 'adminAuditLogs'), orderBy('createdAt', 'desc'), limit(50))),
@@ -1428,12 +1598,45 @@ export async function loadAdminOverviewData() {
 
     return {
       profiles: profilesSnap.docs.map((d) => d.data() as UserProfile),
+      kycVerifications: kycSnap.docs.map((d) => d.data() as KycVerification),
+      salaryAccounts: salaryAccountsSnap.docs.map((d) => d.data() as SalaryAccount),
       salaryPayments: paymentsSnap.docs.map((d) => d.data() as SalaryPayment),
       splitExecutions: executionsSnap.docs.map((d) => d.data() as SplitExecution),
       auditLogs: auditSnap.docs.map((d) => d.data() as AdminAuditLog),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admin_overview');
+  }
+}
+
+export async function adminDeleteBeneficiary(
+  adminUser: User,
+  targetUid: string,
+  beneficiary: Beneficiary,
+  linkedRuleId?: string,
+): Promise<void> {
+  const logId = createClientId('alog');
+  try {
+    const batch = writeBatch(db);
+    if (linkedRuleId) {
+      batch.delete(doc(db, 'splitRules', linkedRuleId));
+    }
+    batch.delete(doc(db, 'beneficiaries', beneficiary.id));
+    batch.set(doc(db, 'adminAuditLogs', logId), {
+      id: logId,
+      adminUid: adminUser.uid,
+      adminEmail: adminUser.email ?? 'admin@paysplit.ng',
+      action: 'ADMIN_DELETE_BENEFICIARY',
+      targetUid,
+      amountKobo: 0,
+      providerReference: '',
+      outcome: 'Success',
+      details: `Removed beneficiary ${beneficiary.name} (${beneficiary.bankName} ${beneficiary.maskedAccountNumber}).`,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `beneficiaries/${beneficiary.id}`);
   }
 }
 

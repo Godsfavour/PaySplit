@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Bell, CheckCircle2, Lock, Search, ShieldCheck, Split, Upload, Wallet } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock, Menu, ShieldCheck, Split, Wallet, X } from 'lucide-react';
 import {
   formatBpsToPercent,
   formatKoboToNaira,
@@ -12,12 +12,12 @@ import { PaysplitLogo } from './PaysplitLogo.tsx';
 interface LandingPageProps {
   onGetStarted: () => void;
   onSignIn: () => void;
-  onAdminPortal: () => void;
 }
 
-export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPageProps) {
+export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
   const [simSalaryInput, setSimSalaryInput] = useState('600000');
   const [storeNotice, setStoreNotice] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const simResult = useMemo(() => {
     let salaryKobo = 60_000_000;
@@ -78,17 +78,20 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
   }, [simSalaryInput]);
 
   return (
-    <div className="min-h-screen bg-[#04080C] text-white">
-      {/* Above-the-Fold Figma Dark Hero Container */}
+    <div className="min-h-screen bg-[#000000] text-white">
+      {/* Above-the-Fold Figma Dark Hero Container (Linear #000000 -> #121212 + #33A7F5 Radial Glows) */}
       <div
         className="relative overflow-hidden"
         style={{
-          background:
-            'radial-gradient(65% 75% at 62% 58%, rgba(16, 62, 88, 0.58) 0%, rgba(7, 22, 34, 0.88) 45%, #04070A 100%)',
+          backgroundImage: [
+            'radial-gradient(62% 72% at 62% 62%, rgba(51, 167, 245, 0.25) 0%, rgba(51, 167, 245, 0.08) 74.9%, rgba(51, 167, 245, 0) 100%)',
+            'radial-gradient(50% 55% at 18% 88%, rgba(51, 167, 245, 0.16) 0%, rgba(51, 167, 245, 0) 100%)',
+            'linear-gradient(180deg, #000000 0%, #121212 100%)',
+          ].join(', '),
         }}
       >
         {/* Exact Figma Top Navigation Bar */}
-        <header className="max-w-[1320px] mx-auto px-6 sm:px-10 py-6 flex items-center justify-between gap-8">
+        <header className="max-w-[1320px] mx-auto px-5 sm:px-10 py-5 sm:py-6 flex items-center justify-between gap-4 sm:gap-8">
           <a href="#top" className="whitespace-nowrap shrink-0">
             <PaysplitLogo />
           </a>
@@ -105,11 +108,11 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
             </a>
           </nav>
 
-          <div className="flex items-center gap-6 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-6 shrink-0">
             <button
               type="button"
               onClick={onSignIn}
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-white hover:text-[#38A5F4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-white hover:text-[#33A7F5] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>Login</span>
               <ArrowRight className="w-4 h-4" />
@@ -117,22 +120,81 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
             <button
               type="button"
               onClick={onGetStarted}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#38A5F4] rounded-lg hover:bg-[#2295E8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#33A7F5] rounded-lg hover:bg-[#2295E8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>Get Started</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              className="md:hidden p-2 rounded-lg border border-white/15 text-slate-200 hover:text-white hover:border-white/30 cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </header>
 
+        {/* Mobile Dropdown Menu */}
+        {mobileMenuOpen && (
+          <div className="md:hidden border-y border-white/10 bg-[#0A0E13]/95 backdrop-blur-md px-5 py-4 space-y-3">
+            <a
+              href="#about"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-1.5 text-sm font-medium text-slate-200 hover:text-white"
+            >
+              About PaySplit
+            </a>
+            <a
+              href="#blog"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-1.5 text-sm font-medium text-slate-200 hover:text-white"
+            >
+              Blog
+            </a>
+            <a
+              href="#contact"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-1.5 text-sm font-medium text-slate-200 hover:text-white"
+            >
+              Contact
+            </a>
+            <div className="pt-2 border-t border-white/10 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onSignIn();
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-sm font-medium text-white border border-white/20 rounded-lg cursor-pointer"
+              >
+                <span>Login</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onGetStarted();
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-sm font-semibold text-white bg-[#33A7F5] rounded-lg cursor-pointer"
+              >
+                <span>Get Started</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Hero Split */}
         <section
           id="top"
-          className="max-w-[1320px] mx-auto px-6 sm:px-10 pt-10 pb-0 lg:pt-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-end"
+          className="max-w-[1320px] mx-auto px-5 sm:px-10 pt-8 sm:pt-12 pb-0 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-end"
         >
           {/* Left Copy Column — Exact Word-for-Word */}
-          <div className="lg:col-span-5 pb-14 lg:pb-24">
-            <h1 className="text-4xl sm:text-5xl xl:text-[56px] font-medium tracking-tight text-white leading-[1.08] font-display">
+          <div className="lg:col-span-5 pb-4 sm:pb-10 lg:pb-24">
+            <h1 className="text-[36px] sm:text-5xl xl:text-[56px] font-medium tracking-tight text-white leading-[1.08] font-display">
               We automate
               <br />
               salary partitions
@@ -142,13 +204,13 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
               financial clarity.
             </h1>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3.5">
+            <div className="mt-7 sm:mt-8 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => {
                   setStoreNotice('Paysplit iOS & Android apps are in beta. Launch the full web app via Get Started.');
                 }}
-                className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#0A0E13] border border-white/15 hover:border-white/35 transition-colors text-left cursor-pointer"
+                className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#0A0E13]/90 border border-white/15 hover:border-white/35 transition-colors text-left cursor-pointer"
               >
                 <svg className="w-5 h-5 fill-white shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.78-.96 2.84 1.04.08 2.08-.52 2.72-1.3z" />
@@ -164,7 +226,7 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
                 onClick={() => {
                   setStoreNotice('Paysplit iOS & Android apps are in beta. Launch the full web app via Get Started.');
                 }}
-                className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#0A0E13] border border-white/15 hover:border-white/35 transition-colors text-left cursor-pointer"
+                className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-[#0A0E13]/90 border border-white/15 hover:border-white/35 transition-colors text-left cursor-pointer"
               >
                 <svg className="w-5 h-5 fill-white shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M3.61 1.814L13.793 12 3.61 22.186a1.77 1.77 0 0 1-.61-1.34V3.154c0-.517.22-.998.61-1.34zm11.27 11.272l2.685 2.685-10.74 6.13 8.055-8.815zm3.78-1.957l2.92 1.667c.78.445.78 1.563 0 2.008l-2.92 1.667-2.99-2.671 2.99-2.671zM6.825 2.099l10.74 6.13-2.685 2.685-8.055-8.815z" />
@@ -181,148 +243,13 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
             )}
           </div>
 
-          {/* Right Angled Laptop UI Showcase matching Figma */}
-          <div className="lg:col-span-7 relative">
-            <div className="rounded-t-2xl border-t-[10px] border-x-[10px] border-[#1B2028] bg-[#0B1118] shadow-2xl overflow-hidden">
-              {/* Top bezel with camera dot */}
-              <div className="h-3 bg-[#1B2028] flex items-center justify-center">
-                <div className="w-1.5 h-1.5 rounded-full bg-slate-600" />
-              </div>
-
-              {/* Inner App Frame */}
-              <div className="bg-[#F6F8FB] text-slate-900">
-                {/* Dashboard Top Nav */}
-                <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between text-[11px]">
-                  <div className="flex items-center gap-2 font-bold text-slate-900">
-                    <span className="w-3.5 h-3.5 rounded-full bg-[#38A5F4] inline-block" />
-                    <span>Paysplit</span>
-                  </div>
-                  <div className="hidden sm:flex items-center gap-4 text-slate-500">
-                    <span className="font-semibold text-slate-900 border-b-2 border-[#38A5F4] pb-1">
-                      Dashboard
-                    </span>
-                    <span>Transactions</span>
-                    <span>My Wallet</span>
-                    <span>Split Rules</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-500">
-                    <Search className="w-3.5 h-3.5" />
-                    <Bell className="w-3.5 h-3.5" />
-                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 font-medium">
-                      Paul
-                    </span>
-                  </div>
-                </div>
-
-                {/* Dark Greeting Hero Inside Laptop */}
-                <div
-                  className="px-5 pt-5 pb-12 text-white relative"
-                  style={{
-                    background:
-                      'linear-gradient(125deg, #04080D 0%, #091D2C 55%, #061019 100%)',
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-base font-semibold">Good Afternoon, Paul!</div>
-                      <div className="text-[10px] text-slate-400">Saturday, December 25th, 2025</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/10 text-[10px] font-medium">
-                        Export <Upload className="w-3 h-3" />
-                      </span>
-                      <span className="px-3 py-1.5 rounded-md bg-[#38A5F4] text-white text-[10px] font-semibold">
-                        + Create Wallet
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Overlapping 4 KPI Cards */}
-                <div className="px-5 -mt-8 pb-5 space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div className="bg-white border border-slate-200 rounded-xl p-3">
-                      <div className="text-[10px] text-slate-500">Unallocated Balance</div>
-                      <div className="mt-1 text-base font-bold font-mono-tabular text-slate-900">
-                        ₦850,000
-                      </div>
-                      <div className="mt-1 text-[9px] text-slate-400">
-                        Direct deposit via Access Bank PLC{' '}
-                        <span className="text-[#38A5F4] font-medium">Configure</span>
-                      </div>
-                    </div>
-
-                    <div className="bg-white border border-slate-200 rounded-xl p-3">
-                      <div className="text-[10px] text-slate-500">Split Allocation</div>
-                      <div className="mt-1 text-base font-bold font-mono-tabular text-slate-900">
-                        ₦612,500
-                      </div>
-                      <div className="mt-1 text-[9px] text-emerald-600 font-medium">
-                        + 72% of Salary
-                      </div>
-                    </div>
-
-                    <div className="bg-white border border-slate-200 rounded-xl p-3">
-                      <div className="text-[10px] text-slate-500">Total in Vaults</div>
-                      <div className="mt-1 text-base font-bold font-mono-tabular text-slate-900">
-                        ₦1,610,000
-                      </div>
-                      <div className="mt-1 text-[9px] text-slate-400">4 Target Pockets</div>
-                    </div>
-
-                    <div className="bg-white border border-slate-200 rounded-xl p-3">
-                      <div className="text-[10px] text-slate-500">Next Split Run</div>
-                      <div className="mt-1 text-base font-bold text-slate-900">Nov 25, 2026</div>
-                      <div className="mt-1 text-[9px] text-red-500">Fund Status · Unavailable</div>
-                    </div>
-                  </div>
-
-                  {/* Bottom Cash Flow & Partition Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                    <div className="sm:col-span-7 bg-white border border-slate-200 rounded-xl p-3.5">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-semibold text-slate-800">
-                          Salary Allocation &amp; Split Cash Flow
-                        </span>
-                        <span className="text-slate-400">Dec 01 – Dec 09</span>
-                      </div>
-                      <div className="mt-1 text-sm font-bold font-mono-tabular text-slate-900">
-                        ₦850,000 <span className="text-[10px] font-normal text-emerald-600">+16% from last month</span>
-                      </div>
-                      <div className="mt-3 h-16 flex items-end gap-2">
-                        {[38, 62, 50, 74, 88, 68, 92, 54].map((h, i) => (
-                          <div
-                            key={i}
-                            className="flex-1 rounded-t bg-[#38A5F4]/80"
-                            style={{ height: `${h}%` }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="sm:col-span-5 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-semibold text-slate-800">Salary Partition</span>
-                        <span className="text-[#38A5F4] font-medium">Edit rule &gt;</span>
-                      </div>
-                      <div className="my-2 text-center">
-                        <div className="text-[10px] text-slate-400">Spend Account Remainder</div>
-                        <div className="text-base font-bold font-mono-tabular text-slate-900">
-                          ₦237,500
-                        </div>
-                        <div className="text-[9px] text-slate-400">28% Left for Living</div>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
-                        <div className="bg-[#38A5F4] w-[42%]" />
-                        <div className="bg-slate-800 w-[30%]" />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            {/* Laptop base lip */}
-            <div className="h-3.5 bg-gradient-to-b from-[#2A313C] to-[#12161C] rounded-b-lg border-x border-b border-white/10" />
+          {/* Right MacBook Showcase Image from Figma */}
+          <div className="lg:col-span-7 relative -mx-5 sm:-mx-10 lg:mx-0 lg:-mr-10 self-end">
+            <img
+              src="/assets/aistudio/MacBook-_13_0e90657a.png"
+              alt="Paysplit salary partition dashboard preview on MacBook"
+              className="w-full h-auto block select-none pointer-events-none"
+            />
           </div>
         </section>
       </div>
@@ -482,10 +409,10 @@ export function LandingPage({ onGetStarted, onSignIn, onAdminPortal }: LandingPa
             </button>
             <button
               type="button"
-              onClick={onAdminPortal}
+              onClick={onGetStarted}
               className="hover:text-slate-900 transition-colors cursor-pointer"
             >
-              Admin Console
+              Get Started
             </button>
           </div>
         </div>

@@ -59,23 +59,48 @@ service cloud.firestore {
       ];
     }
 
+    function isValidNotificationChannelPrefs(m) {
+      return m is map
+        && m.keys().hasOnly(['salaryDeposits', 'splitExecutions', 'transferAlerts', 'monthlyDigests'])
+        && (!('salaryDeposits' in m) || m.salaryDeposits is bool)
+        && (!('splitExecutions' in m) || m.splitExecutions is bool)
+        && (!('transferAlerts' in m) || m.transferAlerts is bool)
+        && (!('monthlyDigests' in m) || m.monthlyDigests is bool);
+    }
+
+    function isValidNotificationPreferences(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly(['push', 'sms', 'email'])
+        && (!('push' in prefs) || isValidNotificationChannelPrefs(prefs.push))
+        && (!('sms' in prefs) || isValidNotificationChannelPrefs(prefs.sms))
+        && (!('email' in prefs) || isValidNotificationChannelPrefs(prefs.email));
+    }
+
     function isValidProfile(data) {
       return data.keys().hasAll([
           'uid', 'firstName', 'lastName', 'email', 'country',
           'onboardingCompleted', 'kycStatus', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'firstName', 'lastName', 'email', 'phone', 'country',
-          'onboardingCompleted', 'expectedSalaryDate', 'kycStatus', 'createdAt', 'updatedAt'
+          'uid', 'firstName', 'lastName', 'email', 'phone', 'phoneCountryCode',
+          'photoDataUrl', 'country', 'onboardingCompleted', 'expectedSalaryDate',
+          'employerName', 'expectedMonthlySalaryKobo', 'passwordUpdatedAt',
+          'notificationPreferences', 'kycStatus', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
         && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('phoneCountryCode' in data) || (data.phoneCountryCode is string && data.phoneCountryCode.size() <= 8))
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000))
         && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
         && data.onboardingCompleted is bool
         && (!('expectedSalaryDate' in data) || (data.expectedSalaryDate is string && data.expectedSalaryDate.size() <= 20))
+        && (!('employerName' in data) || (data.employerName is string && data.employerName.size() <= 120))
+        && (!('expectedMonthlySalaryKobo' in data) || (data.expectedMonthlySalaryKobo is int && data.expectedMonthlySalaryKobo >= 0))
+        && (!('passwordUpdatedAt' in data) || (data.passwordUpdatedAt is string && data.passwordUpdatedAt.size() <= 40))
+        && (!('notificationPreferences' in data) || isValidNotificationPreferences(data.notificationPreferences))
         && data.kycStatus is string && isValidKycStatus(data.kycStatus)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -101,12 +126,12 @@ service cloud.firestore {
           'rejectionReason', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
-        && data.idType in ['BVN', 'NIN']
+        && data.idType in ['BVN', 'NIN', 'PASSPORT', 'DRIVERS_LICENSE']
         && data.maskedIdentifier is string && data.maskedIdentifier.size() >= 4 && data.maskedIdentifier.size() <= 32
         && data.identifierHash is string && data.identifierHash.size() >= 16 && data.identifierHash.size() <= 128
         && data.livenessStatus in ['Not Started', 'Passed', 'Failed']
         && isValidKycStatus(data.status)
-        && data.provider in ['dojah_sandbox', 'assessment_demo']
+        && data.provider in ['dojah_live', 'dojah_sandbox', 'assessment_demo']
         && (!('providerReference' in data) || (data.providerReference is string && data.providerReference.size() <= 128))
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
         && data.createdAt is timestamp
@@ -148,7 +173,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'uid', 'name', 'category', 'description',
-          'targetKobo', 'balanceKobo', 'createdAt', 'updatedAt'
+          'targetKobo', 'balanceKobo', 'accentColor', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.uid)
@@ -157,6 +182,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 300
         && data.targetKobo is int && data.targetKobo >= 0
         && data.balanceKobo is int && data.balanceKobo >= 0
+        && (!('accentColor' in data) || data.accentColor in ['green', 'orange', 'purple', 'blue'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -453,8 +479,10 @@ service cloud.firestore {
           || (
             isOwner(uid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'firstName', 'lastName', 'phone', 'country',
-              'onboardingCompleted', 'expectedSalaryDate', 'kycStatus', 'updatedAt'
+              'firstName', 'lastName', 'phone', 'phoneCountryCode', 'photoDataUrl',
+              'country', 'onboardingCompleted', 'expectedSalaryDate', 'employerName',
+              'expectedMonthlySalaryKobo', 'passwordUpdatedAt', 'notificationPreferences',
+              'kycStatus', 'updatedAt'
             ])
           )
         );
@@ -561,7 +589,7 @@ service cloud.firestore {
           || (
             isOwner(existing().uid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'category', 'description', 'targetKobo', 'balanceKobo', 'updatedAt'
+              'name', 'category', 'description', 'targetKobo', 'balanceKobo', 'accentColor', 'updatedAt'
             ])
           )
         );

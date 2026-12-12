@@ -66,28 +66,50 @@ export type TransactionCategory =
   | 'wallet_to_salary'
   | 'reversal';
 
+export interface NotificationChannelPrefs {
+  salaryDeposits: boolean;
+  splitExecutions: boolean;
+  transferAlerts: boolean;
+  monthlyDigests: boolean;
+}
+
+export interface NotificationPreferences {
+  push: NotificationChannelPrefs;
+  sms: NotificationChannelPrefs;
+  email: NotificationChannelPrefs;
+}
+
 export interface UserProfile {
   uid: string;
   firstName: string;
   lastName: string;
   email: string;
   phone?: string;
+  phoneCountryCode?: string;
+  photoDataUrl?: string;
   country: string;
   onboardingCompleted: boolean;
   expectedSalaryDate?: string;
+  employerName?: string;
+  expectedMonthlySalaryKobo?: number;
+  passwordUpdatedAt?: string;
+  notificationPreferences?: NotificationPreferences;
   kycStatus: KycStatus;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
 
+export type KycIdType = 'BVN' | 'NIN' | 'PASSPORT' | 'DRIVERS_LICENSE';
+export type KycProvider = 'dojah_live' | 'dojah_sandbox' | 'assessment_demo';
+
 export interface KycVerification {
   uid: string;
-  idType: 'BVN' | 'NIN';
+  idType: KycIdType;
   maskedIdentifier: string;
   identifierHash: string;
   livenessStatus: 'Not Started' | 'Passed' | 'Failed';
   status: KycStatus;
-  provider: 'dojah_sandbox' | 'assessment_demo';
+  provider: KycProvider;
   providerReference?: string;
   rejectionReason?: string;
   createdAt?: unknown;
@@ -110,6 +132,8 @@ export interface SalaryAccount {
   updatedAt?: unknown;
 }
 
+export type WalletAccentColor = 'green' | 'orange' | 'purple' | 'blue';
+
 export interface Wallet {
   id: string;
   uid: string;
@@ -118,6 +142,7 @@ export interface Wallet {
   description: string;
   targetKobo: number;
   balanceKobo: number;
+  accentColor?: WalletAccentColor;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
