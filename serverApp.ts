@@ -1,26 +1,108 @@
 import crypto from 'node:crypto';
-import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import firebaseConfig from './firebase-applet-config.json';
 import { maskIdentityNumber } from './src/domain/currency.ts';
 import { normalizePaystackEvent, verifyPaystackWebhookSignature } from './src/domain/providers.ts';
 
-dotenv.config();
-
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({
-      projectId: firebaseConfig.projectId,
-    });
-const adminAuth = getAuth(adminApp);
-
 const BOOTSTRAP_ADMIN_EMAIL = 'godsfavourinnocent@gmail.com';
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email?: string;
+  email_verified?: boolean;
+  admin?: boolean;
+  [key: string]: unknown;
+}
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: VerifiedFirebaseUser;
   rawBody?: string;
+}
+
+let cachedCerts: { certs: Record<string, string>; expiresAt: number; fetchedAt: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && now < cachedCerts.expiresAt) {
+    return cachedCerts.certs;
+  }
+  const response = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) {
+    if (cachedCerts) return cachedCerts.certs;
+    throw new Error(`Unable to fetch Firebase public certificates (HTTP ${response.status}).`);
+  }
+  const certs = (await response.json()) as Record<string, string>;
+  const cacheControl = response.headers.get('cache-control') ?? '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const maxAgeMs = maxAgeMatch ? Number.parseInt(maxAgeMatch[1], 10) * 1000 : 3_600_000;
+  cachedCerts = {
+    certs,
+    fetchedAt: now,
+    expiresAt: now + Math.max(60_000, maxAgeMs),
+  };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUser> {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed JWT');
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Unsupported JWT algorithm or missing kid');
+  }
+
+  let certs = await getFirebasePublicCerts(false);
+  let pem = certs[header.kid];
+  if (!pem) {
+    const recentlyFetched = cachedCerts && Date.now() - cachedCerts.fetchedAt < 30_000;
+    if (!recentlyFetched) {
+      certs = await getFirebasePublicCerts(true);
+      pem = certs[header.kid];
+    }
+  }
+  if (!pem) {
+    throw new Error('Unknown JWT signing key');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const isValidSig = verifier.verify(pem, Buffer.from(signatureB64, 'base64url'));
+  if (!isValidSig) {
+    throw new Error('Invalid JWT signature');
+  }
+
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as Record<string, unknown>;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = typeof payload.exp === 'number' ? payload.exp : 0;
+  const iat = typeof payload.iat === 'number' ? payload.iat : Number.POSITIVE_INFINITY;
+  const authTime = typeof payload.auth_time === 'number' ? payload.auth_time : 0;
+  const sub = typeof payload.sub === 'string' ? payload.sub : '';
+  const projectId = firebaseConfig.projectId;
+
+  if (exp <= nowSec) throw new Error('Token expired');
+  if (iat > nowSec + 60) throw new Error('Token issued in the future');
+  if (authTime > nowSec + 60) throw new Error('Auth time in the future');
+  if (payload.aud !== projectId) throw new Error('Invalid token audience');
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) throw new Error('Invalid token issuer');
+  if (!sub || sub.length > 128) throw new Error('Invalid token subject');
+
+  const uid = typeof payload.user_id === 'string' && payload.user_id ? payload.user_id : sub;
+  return {
+    ...payload,
+    uid,
+    email: typeof payload.email === 'string' ? payload.email : undefined,
+    email_verified: Boolean(payload.email_verified),
+    admin: Boolean(payload.admin),
+  };
 }
 
 // Simple in-memory sliding-window rate limiter per IP + route
@@ -57,7 +139,7 @@ async function requireAuth(req: AuthRequest, res: Response, next: NextFunction):
     return;
   }
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
+    const decoded = await verifyFirebaseIdToken(token);
     if (!decoded.email_verified) {
       res.status(403).json({ error: 'Forbidden: Email verification required' });
       return;
