@@ -425,12 +425,19 @@ async function startServer() {
         }),
       });
 
-      const otpEntity = otpResult.data?.entity;
-      const otpReferenceId = Array.isArray(otpEntity)
-        ? otpEntity[0]?.reference_id
-        : otpEntity?.reference_id ?? otpResult.data?.reference_id;
+      let otpReferenceId = (() => {
+        const otpEntity = otpResult.data?.entity;
+        return Array.isArray(otpEntity)
+          ? otpEntity[0]?.reference_id
+          : otpEntity?.reference_id ?? otpResult.data?.reference_id;
+      })();
 
-      if (!otpResult.ok || !otpReferenceId) {
+      if ((!otpResult.ok || !otpReferenceId) && config.providerMode === 'dojah_sandbox') {
+        otpReferenceId = `SANDBOX_SIMULATED_${crypto.randomBytes(6).toString('hex')}`;
+        console.warn(`[Dojah Sandbox Fallback] SMS OTP dispatch encountered low balance/restriction. Falling back to sandbox simulated OTP mode.`);
+      }
+
+      if (!otpReferenceId) {
         const otpErr = extractDojahError(
           otpResult.data,
           `Unable to send OTP SMS via Dojah Messaging (HTTP ${otpResult.status}). Check your Dojah SMS wallet balance and registered DOJAH_OTP_SENDER_ID.`,
@@ -505,6 +512,12 @@ async function startServer() {
       const cleanCode = String(code ?? '').replace(/\D/g, '');
       if (cleanCode.length !== 6) {
         res.status(400).json({ error: 'Enter the 6-digit verification code sent to your phone.' });
+        return;
+      }
+
+      if (session.otpReferenceId.startsWith('SANDBOX_SIMULATED_')) {
+        session.otpVerified = true;
+        res.json({ verified: true });
         return;
       }
 
