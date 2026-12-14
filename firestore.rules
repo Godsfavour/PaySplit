@@ -472,14 +472,14 @@ service cloud.firestore {
         && isValidId(uid)
         && isValidProfile(incoming())
         && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (incoming().createdAt == existing().createdAt || incoming().createdAt == request.time)
         && incoming().updatedAt == request.time
         && (
           isAdmin()
           || (
             isOwner(uid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'firstName', 'lastName', 'phone', 'phoneCountryCode', 'photoDataUrl',
+              'uid', 'email', 'createdAt', 'firstName', 'lastName', 'phone', 'phoneCountryCode', 'photoDataUrl',
               'country', 'onboardingCompleted', 'expectedSalaryDate', 'employerName',
               'expectedMonthlySalaryKobo', 'passwordUpdatedAt', 'notificationPreferences',
               'kycStatus', 'updatedAt'

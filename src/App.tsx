@@ -73,6 +73,7 @@ export default function App() {
     }
 
     try {
+      await firebaseUser.getIdToken(true);
       const [userProfile, adminFlag] = await Promise.all([
         ensureUserProfile(firebaseUser),
         checkIsAdmin(firebaseUser),

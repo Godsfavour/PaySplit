@@ -136,7 +136,7 @@ export function OnboardingKycView({
 
   const [sessionId, setSessionId] = useState('');
   const [maskedPhone, setMaskedPhone] = useState('');
-  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '']);
   const [resendCooldown, setResendCooldown] = useState(0);
 
   const [busy, setBusy] = useState(false);
@@ -262,7 +262,7 @@ export function OnboardingKycView({
       setSessionId(result.sessionId);
       setMaskedPhone(result.maskedPhone);
       setNigeriaIdentifier('');
-      setOtpDigits(['', '', '', '', '', '']);
+      setOtpDigits(['', '', '', '']);
       setResendCooldown(30);
       setStep('otp');
       setTimeout(() => otpRefs.current[0]?.focus(), 80);
@@ -336,13 +336,13 @@ export function OnboardingKycView({
 
     if (clean.length > 1) {
       // Handle paste or autofill across boxes
-      const chars = clean.slice(0, 6).split('');
-      const next = ['', '', '', '', '', ''];
+      const chars = clean.slice(0, 4).split('');
+      const next = ['', '', '', ''];
       for (let i = 0; i < chars.length; i += 1) {
         next[i] = chars[i];
       }
       setOtpDigits(next);
-      const focusIdx = Math.min(5, chars.length - 1);
+      const focusIdx = Math.min(3, chars.length - 1);
       otpRefs.current[focusIdx]?.focus();
       return;
     }
@@ -350,7 +350,7 @@ export function OnboardingKycView({
     const next = [...otpDigits];
     next[index] = clean;
     setOtpDigits(next);
-    if (index < 5) {
+    if (index < 3) {
       otpRefs.current[index + 1]?.focus();
     }
   }
@@ -367,14 +367,15 @@ export function OnboardingKycView({
     setStatusMessage('');
 
     const code = otpDigits.join('');
-    if (code.length !== 6) {
-      setError('Enter the 6-digit verification code sent to your phone.');
+    if (code.length !== 4) {
+      setError('Enter the 4-digit verification code sent to your phone.');
       return;
     }
 
     setBusy(true);
     try {
-      await verifyDojahOtp({ sessionId, code });
+      const res = await verifyDojahOtp({ sessionId, code });
+      if (res.sessionId) setSessionId(res.sessionId);
       setStep('liveness');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid verification code.');
@@ -390,6 +391,7 @@ export function OnboardingKycView({
     setBusy(true);
     try {
       const res = await resendDojahOtp(sessionId);
+      if (res.sessionId) setSessionId(res.sessionId);
       setMaskedPhone(res.maskedPhone);
       setResendCooldown(30);
       setStatusMessage(`A new verification code was sent to ${res.maskedPhone}.`);
@@ -1006,7 +1008,7 @@ export function OnboardingKycView({
                   </div>
 
                   <div className="space-y-3">
-                    <div className="grid grid-cols-6 gap-2 sm:gap-3">
+                    <div className="grid grid-cols-4 gap-3 max-w-[280px] mx-auto">
                       {otpDigits.map((digit, index) => (
                         <input
                           key={index}
@@ -1015,12 +1017,12 @@ export function OnboardingKycView({
                           }}
                           type="text"
                           inputMode="numeric"
-                          maxLength={6}
+                          maxLength={4}
                           aria-label={`Digit ${index + 1}`}
                           value={digit}
                           onChange={(e) => handleOtpChange(index, e.target.value)}
                           onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                          className="h-12 sm:h-14 w-full text-center text-lg font-semibold text-slate-900 font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
+                          className="h-12 sm:h-14 w-full text-center text-xl font-semibold text-slate-900 font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
                         />
                       ))}
                     </div>

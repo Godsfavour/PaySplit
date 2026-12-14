@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "/api/index"
+    },
+    {
       "source": "/__/auth/:path*",
       "destination": "https://gen-lang-client-0769086408.firebaseapp.com/__/auth/:path*"
     },

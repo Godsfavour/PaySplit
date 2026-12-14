@@ -37,8 +37,8 @@ PaySplit is a production-grade, secure Nigerian salary-splitting and automated f
 | `/api/health` | `GET` | Service health and currency precision check | Public |
 | `/api/openapi.json` | `GET` | OpenAPI 3.0 specification | Public |
 | `/api/providers/dojah/nigeria/initiate` | `POST` | Lookup Nigerian BVN/NIN via Dojah and dispatch SMS OTP | Bearer Token (Auth) |
-| `/api/providers/dojah/otp/verify` | `POST` | Validate 6-digit SMS OTP code | Bearer Token (Auth) |
-| `/api/providers/dojah/otp/resend` | `POST` | Resend 6-digit SMS OTP code | Bearer Token (Auth) |
+| `/api/providers/dojah/otp/verify` | `POST` | Validate 4-digit SMS OTP code | Bearer Token (Auth) |
+| `/api/providers/dojah/otp/resend` | `POST` | Resend 4-digit SMS OTP code | Bearer Token (Auth) |
 | `/api/providers/dojah/document/analyze` | `POST` | Analyze International Passport or Driver's License | Bearer Token (Auth) |
 | `/api/providers/dojah/liveness` | `POST` | ML biometric liveness and selfie match verification | Bearer Token (Auth) |
 | `/api/providers/paystack/provision-account` | `POST` | Provision dedicated NGN salary collection account | Bearer Token (Auth) |
@@ -72,7 +72,7 @@ PAYSTACK_WEBHOOK_SECRET="your_webhook_secret"
 2. **SMS OTP Delivery & Low-Balance Fallback:**
    - In Dojah Sandbox, SMS messaging credits default to zero, which can trigger a Dojah `"your balance is low"` or insufficient credit response.
    - **Built-in Resilience:** PaySplit's backend automatically detects Dojah sandbox low-balance/credit restrictions and seamlessly activates **Sandbox Simulated OTP Mode**. 
-   - You can enter any 6-digit verification code (e.g., `123456`) to pass the OTP screen instantly.
+   - You can enter any 4-digit verification code (e.g., `1234`) to pass the OTP screen instantly.
 3. **Biometric Liveness & Facial Match:**
    - Position your face inside the oval and capture your live selfie. The browser captures a secure JPEG base64 frame and authenticates against Dojah's ML liveness and facial verification endpoints.
 4. **Account Provisioning & Splitting:**

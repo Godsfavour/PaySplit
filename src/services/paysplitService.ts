@@ -47,6 +47,43 @@ function createClientId(prefix: string): string {
   return `${prefix}_${rand}`;
 }
 
+async function parseApiJson<T>(response: Response, fallbackError: string): Promise<T> {
+  const rawText = await response.text().catch(() => '');
+  const trimmed = rawText.trim();
+
+  let parsed: (T & { error?: string }) | null = null;
+  if (trimmed && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+    try {
+      parsed = JSON.parse(trimmed) as T & { error?: string };
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+      throw new Error(parsed.error);
+    }
+    if (trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<')) {
+      throw new Error(
+        `API server returned HTML instead of JSON (HTTP ${response.status}). Ensure backend API routes are active and /api/* is not rewritten to index.html.`,
+      );
+    }
+    throw new Error(fallbackError);
+  }
+
+  if (!parsed) {
+    if (trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || trimmed.startsWith('<')) {
+      throw new Error(
+        'API endpoint returned HTML instead of JSON. Ensure backend /api/* routes are deployed and active.',
+      );
+    }
+    throw new Error(fallbackError);
+  }
+
+  return parsed;
+}
+
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   if (user.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) return true;
@@ -184,24 +221,22 @@ export async function initiateNigerianKyc(input: {
     }),
   });
 
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || `Unable to verify ${input.idType} with Dojah.`);
-  }
-
-  return (await response.json()) as {
+  return parseApiJson<{
     sessionId: string;
     maskedPhone: string;
     maskedIdentifier: string;
     identifierHash: string;
     provider: KycProvider;
-  };
+  }>(response, `Unable to verify ${input.idType} with Dojah.`);
 }
 
-export async function verifyDojahOtp(input: { sessionId: string; code: string }): Promise<{ verified: boolean }> {
+export async function verifyDojahOtp(input: {
+  sessionId: string;
+  code: string;
+}): Promise<{ verified: boolean; sessionId?: string }> {
   const cleanCode = input.code.replace(/\D/g, '');
-  if (cleanCode.length !== 6) {
-    throw new Error('Enter the 6-digit verification code sent to your phone.');
+  if (cleanCode.length !== 4) {
+    throw new Error('Enter the 4-digit verification code sent to your phone.');
   }
 
   const response = await authFetch('/api/providers/dojah/otp/verify', {
@@ -212,26 +247,21 @@ export async function verifyDojahOtp(input: { sessionId: string; code: string })
     }),
   });
 
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'OTP validation failed.');
-  }
-
-  return (await response.json()) as { verified: boolean };
+  return parseApiJson<{ verified: boolean; sessionId?: string }>(response, 'OTP validation failed.');
 }
 
-export async function resendDojahOtp(sessionId: string): Promise<{ sent: boolean; maskedPhone: string }> {
+export async function resendDojahOtp(
+  sessionId: string,
+): Promise<{ sent: boolean; maskedPhone: string; sessionId?: string }> {
   const response = await authFetch('/api/providers/dojah/otp/resend', {
     method: 'POST',
     body: JSON.stringify({ sessionId }),
   });
 
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'Unable to resend verification code.');
-  }
-
-  return (await response.json()) as { sent: boolean; maskedPhone: string };
+  return parseApiJson<{ sent: boolean; maskedPhone: string; sessionId?: string }>(
+    response,
+    'Unable to resend verification code.',
+  );
 }
 
 export async function analyzeInternationalDocument(input: {
@@ -251,17 +281,12 @@ export async function analyzeInternationalDocument(input: {
     }),
   });
 
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'Document analysis failed.');
-  }
-
-  return (await response.json()) as {
+  return parseApiJson<{
     sessionId: string;
     maskedIdentifier: string;
     identifierHash: string;
     provider: KycProvider;
-  };
+  }>(response, 'Document analysis failed.');
 }
 
 export async function completeDojahBiometricLiveness(
@@ -276,12 +301,7 @@ export async function completeDojahBiometricLiveness(
     }),
   });
 
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'Biometric liveness verification failed.');
-  }
-
-  const providerResult = (await response.json()) as {
+  const providerResult = await parseApiJson<{
     verified: boolean;
     status: KycStatus;
     livenessStatus: 'Passed' | 'Failed';
@@ -290,7 +310,7 @@ export async function completeDojahBiometricLiveness(
     identifierHash: string;
     provider: KycProvider;
     providerReference: string;
-  };
+  }>(response, 'Biometric liveness verification failed.');
 
   const kycPath = `kycVerifications/${uid}`;
   try {
@@ -368,19 +388,14 @@ export async function provisionSalaryAccount(uid: string, profile: UserProfile):
     }),
   });
 
-  if (!response.ok) {
-    const err = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || 'Could not provision salary collection account.');
-  }
-
-  const result = (await response.json()) as {
+  const result = await parseApiJson<{
     bankName: string;
     accountName: string;
     accountNumber: string;
     provisioningStatus: 'Provisioned' | 'Assessment Demo';
     provider: 'paystack_dva' | 'assessment_demo_adapter';
     providerReference: string;
-  };
+  }>(response, 'Could not provision salary collection account.');
 
   try {
     const batch = writeBatch(db);
@@ -476,11 +491,7 @@ export async function resolveNigerianBankAccount(accountNumber: string, bankCode
     method: 'POST',
     body: JSON.stringify({ accountNumber, bankCode }),
   });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || 'Account name lookup failed.');
-  }
-  return (await res.json()) as { accountName: string; provider: string };
+  return parseApiJson<{ accountName: string; provider: string }>(res, 'Account name lookup failed.');
 }
 
 export async function createWallet(
@@ -1717,18 +1728,13 @@ export async function adminInitiateSalaryPayIn(params: {
       amountKobo: params.amountKobo,
     }),
   });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || 'Provider salary pay-in verification failed.');
-  }
-
-  const providerConfirm = (await res.json()) as {
+  const providerConfirm = await parseApiJson<{
     confirmed: boolean;
     confirmedAmountKobo: number;
     provider: 'paystack_sandbox' | 'assessment_demo';
     providerReference: string;
     idempotencyKey: string;
-  };
+  }>(res, 'Provider salary pay-in verification failed.');
 
   if (!providerConfirm.confirmed) {
     throw new Error('Payment was not confirmed by provider. Unconfirmed payments are never split.');
