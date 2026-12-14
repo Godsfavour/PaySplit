@@ -69,7 +69,10 @@ async function parseApiJson<T>(response: Response, fallbackError: string): Promi
         `API server returned HTML instead of JSON (HTTP ${response.status}). Ensure backend API routes are active and /api/* is not rewritten to index.html.`,
       );
     }
-    throw new Error(fallbackError);
+    if (trimmed) {
+      throw new Error(`${fallbackError} (HTTP ${response.status}: ${trimmed.slice(0, 140)})`);
+    }
+    throw new Error(`${fallbackError} (HTTP ${response.status})`);
   }
 
   if (!parsed) {

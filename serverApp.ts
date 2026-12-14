@@ -194,7 +194,7 @@ async function dojahRequest<T = Record<string, unknown>>(
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const response = await fetch(`${config.baseUrl}${apiPath}`, {
     ...init,
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(15_000),
     headers: {
       AppId: config.appId,
       Authorization: config.secretKey,
