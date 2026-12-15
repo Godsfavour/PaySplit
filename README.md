@@ -1,100 +1,125 @@
 # PaySplit Nigeria
 
-PaySplit is a production-grade, secure Nigerian salary-splitting and automated financial disbursement web application. It enables employees and earners to automatically route incoming salary deposits into purpose-based savings wallets (e.g. Rent, Emergency, Travel) and external Nigerian bank beneficiary accounts according to priority-ordered allocation rules, backed by double-entry ledger accounting and NGN/Kobo precision.
+**PaySplit** is a Nigerian salary-splitting and automated disbursement web application. Once an employee's salary arrives in their dedicated Nigerian virtual account, PaySplit automatically partitions the funds into purpose-based savings wallets (such as Rent, Emergency, and Travel) and external Nigerian bank beneficiaries using priority-ordered rules, double-entry ledger accounting, and exact NGN/Kobo precision.
 
 ---
 
-## Key Features
+## Project Deliverables & Links
 
-1. **Customer Portal & Onboarding KYC:**
-   - Secure customer authentication (Email/Password & Google verification).
-   - Multi-step onboarding and Identity Verification supporting Nigerian BVN & NIN lookup and International Passport / Driver's License document analysis via **Dojah API**, paired with ML biometric liveness facial matching.
-   - Dedicated Nigerian Virtual Account (DVA) provisioning via **Paystack** or assessment adapter.
-
-2. **Automated Salary Splitting & Double-Entry Ledger:**
-   - Priority-ordered split rules (Fixed amount or percentage allocations).
-   - Atomic transaction execution ensuring balanced double-entry journal entries (`ext_clearing`, `salary_collection`, `wallets`, `beneficiary_settlement`).
-   - Idempotent salary pay-ins and webhook reconciliation.
-
-3. **Admin Console:**
-   - Comprehensive overview dashboard, user management, KYC review & approval workflows, admin-initiated salary pay-ins, and audit logs.
+| Deliverable | Link |
+| :--- | :--- |
+| **Live App (Customer Portal)** | https://payspliter.vercel.app/ |
+| **Admin Console** | https://payspliter.vercel.app/admin |
+| **Code Repository** | https://github.com/Godsfavour/PaySplit |
+| **Walkthrough Demo Video (3–5 min)** | [Watch Product Walkthrough on YouTube *(Placeholder — Replace with Final Link)*](https://youtube.com/watch?v=DEMO_VIDEO_PLACEHOLDER) |
 
 ---
 
-## Architecture & Tech Stack
+## Step-by-Step User Guide (Sandbox Mode)
 
-- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Vite, Lucide Icons.
-- **Backend / API Server:** Node.js, Express (`server.ts`) with Vite dev middleware.
-- **Database & Security:** Firebase Firestore (with Enterprise-grade security rules enforcing The Eight Pillars) & Firebase Auth.
-- **Financial & Identity Integrations:** Paystack API & Dojah KYC API.
+Follow these steps to test the full customer journey from onboarding to automated salary splitting on **https://payspliter.vercel.app/**:
 
----
+### 1. Create an Account & Complete Identity Verification (Dojah Sandbox)
+1. Click **Get Started** on the homepage and sign up with Email/Password or Google.
+2. During onboarding, enter **Profile Basics** using the Dojah sandbox test phone number:
+   - **Phone Number:** `09011111111` (select Nigeria `+234`)
+3. On **ID Verification**, select **BVN** and enter the 11-digit Dojah sandbox BVN:
+   - **Test BVN:** `22222222222`
+4. On the **OTP Verification** screen, enter the 4-digit test code:
+   - **Test OTP:** `1234` *(PaySplit automatically enables Sandbox Simulated OTP mode when Dojah sandbox SMS credits are zero).*
+5. Complete the **Biometric Liveness** step by capturing a quick selfie with your webcam.
 
-## API Endpoints Reference
+![PaySplit KYC Verification](src/assets/images/paysplit_kyc_verification_1797302434666.jpg)
 
-| Endpoint | Method | Description | Security |
-| :--- | :---: | :--- | :--- |
-| `/api/health` | `GET` | Service health and currency precision check | Public |
-| `/api/openapi.json` | `GET` | OpenAPI 3.0 specification | Public |
-| `/api/providers/dojah/nigeria/initiate` | `POST` | Lookup Nigerian BVN/NIN via Dojah and dispatch SMS OTP | Bearer Token (Auth) |
-| `/api/providers/dojah/otp/verify` | `POST` | Validate 4-digit SMS OTP code | Bearer Token (Auth) |
-| `/api/providers/dojah/otp/resend` | `POST` | Resend 4-digit SMS OTP code | Bearer Token (Auth) |
-| `/api/providers/dojah/document/analyze` | `POST` | Analyze International Passport or Driver's License | Bearer Token (Auth) |
-| `/api/providers/dojah/liveness` | `POST` | ML biometric liveness and selfie match verification | Bearer Token (Auth) |
-| `/api/providers/paystack/provision-account` | `POST` | Provision dedicated NGN salary collection account | Bearer Token (Auth) |
-| `/api/providers/paystack/resolve-account` | `POST` | Resolve Nigerian bank account holder name | Bearer Token (Auth) |
-| `/api/providers/paystack/admin-payin` | `POST` | Confirm admin-initiated salary pay-in (Kobo precision) | Admin Bearer Token |
-| `/api/providers/paystack/webhook` | `POST` | HMAC-SHA512 verified Paystack webhook receiver | Signature Header |
+### 2. Provision Your Dedicated Salary Account
+- After KYC approval, click **Provision Salary Account** (or follow the setup checklist).
+- In Paystack Test Mode (`sk_test_...`), PaySplit automatically provisions a dedicated virtual account on Paystack's `test-bank` so you receive a valid test account number immediately.
 
----
+### 3. Create Savings Wallets, Beneficiaries & Split Rules
+1. Open the **Destination** tab to create savings **Wallets** (e.g., *Rent Reserve*, *Emergency Fund*) and add external **Beneficiaries** using the searchable Nigerian bank list (including GTBank, Access, Zenith, Moniepoint, PalmPay, OPay, Kuda, and more).
+2. Open **Split Rules** and create priority-ordered rules (`P1`, `P2`, `P3`...) using either **Fixed Amount (NGN)** or **Percentage (%)** allocations.
 
-## Dojah Sandbox Testing Guide
+![PaySplit Wallets and Split Rules](src/assets/images/paysplit_split_rules_1797302436048.jpg)
 
-To test identity verification (BVN/NIN lookup and OTP) without incurring live billing or when testing in sandbox mode, configure your environment variables or AI Studio Secrets as follows:
+### 4. Fund the Account in Sandbox & Watch the Auto-Split
+1. Copy your PaySplit Dedicated Virtual Account number from the dashboard.
+2. Open Paystack's test transfer simulator: **https://demobank.paystackintegrations.com/**
+3. Enter your virtual account number and send a test NGN transfer.
+4. Paystack sends a `charge.success` webhook to PaySplit (you can also click **Sync Deposits** on the dashboard for instant sync). PaySplit credits your salary account, executes your active split rules in priority order, posts balanced double-entry ledger entries, and updates your dashboard.
 
-### Required Sandbox Environment Variables (`.env` / Secrets)
-```env
-# Dojah Sandbox Configuration
-DOJAH_APP_ID="your_dojah_sandbox_app_id"
-DOJAH_SECRET_KEY="your_dojah_sandbox_secret_key"
-DOJAH_BASE_URL="https://sandbox.dojah.io"
-DOJAH_OTP_SENDER_ID="PaySplit"
+![PaySplit Customer Dashboard](src/assets/images/paysplit_customer_dashboard_1797302434774.jpg)
 
-# Paystack Sandbox Configuration (Optional)
-PAYSTACK_SECRET_KEY="sk_test_..."
-PAYSTACK_WEBHOOK_SECRET="your_webhook_secret"
-```
-
-### What to Expect During Sandbox Testing
-1. **BVN / NIN Lookup:** 
-   - Enter your 11-digit BVN or NIN in the Onboarding KYC view.
-   - The backend securely calls `https://sandbox.dojah.io/api/v1/kyc/bvn/full` (or NIN) using your sandbox credentials.
-2. **SMS OTP Delivery & Low-Balance Fallback:**
-   - In Dojah Sandbox, SMS messaging credits default to zero, which can trigger a Dojah `"your balance is low"` or insufficient credit response.
-   - **Built-in Resilience:** PaySplit's backend automatically detects Dojah sandbox low-balance/credit restrictions and seamlessly activates **Sandbox Simulated OTP Mode**. 
-   - You can enter any 4-digit verification code (e.g., `1234`) to pass the OTP screen instantly.
-3. **Biometric Liveness & Facial Match:**
-   - Position your face inside the oval and capture your live selfie. The browser captures a secure JPEG base64 frame and authenticates against Dojah's ML liveness and facial verification endpoints.
-4. **Account Provisioning & Splitting:**
-   - Upon successful verification, provision your dedicated salary account (backed by Paystack test DVA or the PaySplit assessment adapter) and test automated salary splits.
+### 5. Export Branded PDF Statements & Receipts
+- Click **Export** on the Dashboard or **Export Statement PDF** under **Transactions** to download a formatted PDF statement featuring the **Paysplit** top-left logo, bold account owner name, summary metrics, and bordered transaction tables.
+- Click any transaction row to export an individual **Transaction Receipt PDF** including the split execution breakdown.
 
 ---
 
-## Local Development & Setup
+## Admin Dashboard Guide (`/admin`)
 
-1. **Install Dependencies:**
+The isolated admin portal lives at **https://payspliter.vercel.app/admin** *(accessible only to authorized admin accounts configured in Firestore `admins/{uid}`)*.
+
+![PaySplit Admin Console](src/assets/images/paysplit_admin_console_1797302436810.jpg)
+
+**What Administrators Can Do:**
+- **Platform Overview & KPIs:** Monitor total enrolled employees, KYC verification rates, pending identity reviews, and total salary volume disbursed.
+- **Manage Users & Deep Inspection:** Search or filter customers (`All`, `Verified`, `Unverified`), inspect any customer's virtual account, wallets, beneficiaries, split rules, and transactions, and remove invalid beneficiary entries if needed.
+- **KYC Review & Manual Override:** Approve, reject, or request re-verification on customer KYC records.
+- **Admin-Initiated Salary Pay-In:** Credit a verified salary deposit for an employee directly from the admin panel (with Kobo-exact math) and trigger their automated split execution.
+- **Salary Ledger & Audit Logs:** Inspect all platform salary payments alongside a timestamped audit trail of every administrative action.
+
+---
+
+## Going Live (Switching from Sandbox to Production)
+
+PaySplit is built so **no code changes are required** when moving from sandbox to live operations—simply swap your sandbox environment variables in Vercel/hosting settings:
+1. Replace `PAYSTACK_SECRET_KEY` (`sk_test_...`) with your live key (`sk_live_...`) and configure your live webhook URL: `https://payspliter.vercel.app/api/providers/paystack/webhook`.
+2. Set `DOJAH_BASE_URL` to `https://api.dojah.io` and replace `DOJAH_APP_ID` and `DOJAH_SECRET_KEY` with your live, funded Dojah credentials.
+
+---
+
+## Approach & Architecture Overview
+
+1. **Zero Floating-Point Rounding Errors (Integer Kobo Engine):** Every Naira amount is stored and calculated strictly as integer **Kobo** (`1 NGN = 100 Kobo`), and percentage rules use integer **basis points** (`10% = 1000 bps`).
+2. **Priority Waterfall Execution:** Incoming deposits run through active split rules from highest priority (`P1`) downward. If remaining funds cannot satisfy a rule, it is cleanly skipped or capped without failing the batch.
+3. **Double-Entry Accounting & Idempotency:** Every deposit, wallet allocation, payout, and reversal records balanced debit/credit journal entries with idempotency keys to prevent duplicate payouts from webhook retries.
+4. **Server-Side Secret Isolation:** All Paystack and Dojah API keys stay on the backend (`/api/providers/...`); the browser authenticates API requests using short-lived Firebase ID tokens.
+
+---
+
+## Tool-Choice Writeup (Why Each Tool Was Chosen)
+
+| Layer | Choice | Why We Chose It |
+| :--- | :--- | :--- |
+| **Language & Frontend** | **React 19 + TypeScript + Vite** | Fast single-page UI with strict type safety so currency math, API payloads, and split rules are validated at compile time. |
+| **Styling** | **Tailwind CSS v4 + Lucide Icons** | Rapidly builds clean, responsive desktop/mobile financial interfaces with consistent spacing and crisp iconography. |
+| **Backend API** | **Node.js + Express (`serverApp.ts`)** | Lightweight server that runs identically in local dev (`server.ts`) and as a single serverless function on Vercel (`serverVercel.ts`). |
+| **Auth & Database** | **Firebase Auth + Cloud Firestore** | Instant Email/Google authentication, real-time workspace updates, and strict database security rules enforcing user isolation and admin access control. |
+| **Payments & Virtual Accounts** | **Paystack API + Paystack Demo Bank** | Native Nigerian NGN virtual account provisioning (DVA), bank account name resolution, webhook verification, and free sandbox testing via `demobank.paystackintegrations.com`. |
+| **Identity Verification (KYC)** | **Dojah API (Live & Sandbox)** | Built specifically for Nigerian BVN/NIN verification, SMS OTP, international ID analysis, and selfie liveness checks. |
+| **PDF Statements & Receipts** | **jsPDF** | Generates crisp, client-side PDF documents with top-left branding, bold owner details, and properly bordered tables without needing a heavy backend PDF service. |
+| **Hosting & Version Control** | **GitHub + Vercel** | Free, reliable hosting with automatic HTTPS deployments directly from GitHub pushes and built-in environment variable management. |
+
+---
+
+## Local Setup & How to Run
+
+1. **Clone & Install Dependencies**
    ```bash
+   git clone https://github.com/Godsfavour/PaySplit.git
+   cd PaySplit
    npm install
    ```
-2. **Run Development Server:**
+2. **Configure Environment Variables**
+   Copy `.env.example` to `.env` and add your Paystack (`sk_test_...` or `sk_live_...`) and Dojah (`DOJAH_APP_ID`, `DOJAH_SECRET_KEY`, `DOJAH_BASE_URL`) keys.
+3. **Run in Development**
    ```bash
    npm run dev
    ```
-3. **Run Tests:**
+   Opens the full-stack Vite + Express app on `http://localhost:3000`.
+4. **Run Tests, Type Check & Production Build**
    ```bash
    npm test
-   ```
-4. **Build for Production:**
-   ```bash
+   npm run lint
    npm run build
    ```

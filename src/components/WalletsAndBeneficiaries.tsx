@@ -46,6 +46,7 @@ import {
   updateWallet,
 } from '../services/paysplitService.ts';
 import { TransactionDetailsModal } from './TransactionDetailsModal.tsx';
+import { SearchableBankSelect } from './SearchableBankSelect.tsx';
 
 export interface DestinationsViewProps {
   uid: string;
@@ -2279,18 +2280,11 @@ export function DestinationsView({
                 <label htmlFor="ben-bank" className="block text-xs font-medium text-slate-700 mb-1.5">
                   Bank Name <span className="text-red-500">*</span>
                 </label>
-                <select
+                <SearchableBankSelect
                   id="ben-bank"
                   value={benBankCode}
-                  onChange={(e) => setBenBankCode(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:border-[#33A7F5]"
-                >
-                  {NIGERIAN_BANKS.map((bank) => (
-                    <option key={bank.code} value={bank.code}>
-                      {bank.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setBenBankCode}
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

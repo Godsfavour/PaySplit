@@ -486,6 +486,36 @@ export async function provisionSalaryAccount(uid: string, profile: UserProfile):
   }
 }
 
+export interface SyncedPaystackDeposit {
+  reference: string;
+  amountKobo: number;
+  paidAt: string;
+  receiverAccountNumber?: string;
+  receiverBank?: string;
+  provider: 'paystack_sandbox';
+}
+
+export async function syncPaystackDvaDeposits(input?: {
+  accountNumber?: string;
+  providerReference?: string;
+  triggerRequery?: boolean;
+}): Promise<SyncedPaystackDeposit[]> {
+  const response = await authFetch('/api/providers/paystack/sync-dva-deposits', {
+    method: 'POST',
+    body: JSON.stringify({
+      accountNumber: input?.accountNumber,
+      providerReference: input?.providerReference,
+      triggerRequery: Boolean(input?.triggerRequery),
+    }),
+  });
+
+  const data = await parseApiJson<{ deposits?: SyncedPaystackDeposit[] }>(
+    response,
+    'Unable to check Paystack for incoming deposits.',
+  );
+  return Array.isArray(data.deposits) ? data.deposits : [];
+}
+
 export async function resolveNigerianBankAccount(accountNumber: string, bankCode: string): Promise<{
   accountName: string;
   provider: string;
@@ -894,11 +924,15 @@ export async function processConfirmedSalaryPaymentAndSplit(params: {
             ? 'Partially Split'
             : 'Confirmed';
 
+      const safeProviderRef = params.providerReference.slice(0, 128);
+      const safeIdempotency = params.idempotencyKey.slice(0, 128);
+      const safeSalaryAcctName = (salaryAcct.accountName || 'Salary Account').slice(0, 120);
+
       tx.set(paymentRef, {
         id: paymentId,
         uid: params.targetUid,
-        reference: params.providerReference,
-        idempotencyKey: params.idempotencyKey,
+        reference: safeProviderRef,
+        idempotencyKey: safeIdempotency,
         amountKobo: params.amountKobo,
         allocatedKobo: calculation.allocatedAmountKobo + calculation.pendingReservedKobo,
         remainingKobo: calculation.remainingSalaryKobo,
@@ -916,18 +950,18 @@ export async function processConfirmedSalaryPaymentAndSplit(params: {
       tx.set(salTxRef, {
         id: salTxId,
         uid: params.targetUid,
-        reference: params.providerReference,
-        idempotencyKey: `${params.idempotencyKey}_sal`,
+        reference: safeProviderRef,
+        idempotencyKey: `${safeIdempotency.slice(0, 120)}_sal`,
         category: 'salary_received',
         direction: 'credit',
         amountKobo: params.amountKobo,
-        destinationName: salaryAcct.accountName,
+        destinationName: safeSalaryAcctName,
         destinationType: 'salary_account',
         destinationId: params.targetUid,
         executionId,
         paymentId,
         status: 'Successful',
-        providerReference: params.providerReference,
+        providerReference: safeProviderRef,
         narration: 'Confirmed incoming salary deposit',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -936,8 +970,8 @@ export async function processConfirmedSalaryPaymentAndSplit(params: {
       const salLedgerEntry = buildBalancedLedgerEntry({
         id: `le_sal_${paymentId}`,
         uid: params.targetUid,
-        journalReference: `JRN_${params.providerReference}`,
-        transactionReference: params.providerReference,
+        journalReference: `JRN_${safeProviderRef}`.slice(0, 128),
+        transactionReference: safeProviderRef,
         debitAccountId: `salary_${params.targetUid}`,
         creditAccountId: `ext_clearing_${params.targetUid}`,
         amountKobo: params.amountKobo,

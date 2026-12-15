@@ -1,6 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createApiApp } from './serverApp.ts';
 
+// Disable Vercel pre-parsing so Express receives the exact raw body bytes for Paystack HMAC-SHA512 webhook verification.
+export const config = {
+  api: {
+    bodyParser: false,
+  },
+};
+
 let cachedApp: ReturnType<typeof createApiApp> | null = null;
 
 export default function handler(req: IncomingMessage, res: ServerResponse) {

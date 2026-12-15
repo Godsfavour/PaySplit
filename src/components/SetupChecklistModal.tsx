@@ -34,6 +34,7 @@ import {
   updateUserProfile,
   upsertSplitRule,
 } from '../services/paysplitService.ts';
+import { SearchableBankSelect } from './SearchableBankSelect.tsx';
 
 export type ChecklistStepNumber = 1 | 2 | 3 | 4;
 
@@ -980,19 +981,13 @@ export function SetupChecklistModal({
                   >
                     Bank Name *
                   </label>
-                  <select
+                  <SearchableBankSelect
                     id="checklist-bank-name"
                     value={benBankCode}
-                    onChange={(e) => setBenBankCode(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/15"
-                  >
-                    <option value="">e.g Access bank</option>
-                    {NIGERIAN_BANKS.map((bank) => (
-                      <option key={bank.code} value={bank.code}>
-                        {bank.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setBenBankCode}
+                    placeholder="e.g. Access Bank, Moniepoint, PalmPay..."
+                    inputClassName="w-full pl-9 pr-9 py-2.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/15"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

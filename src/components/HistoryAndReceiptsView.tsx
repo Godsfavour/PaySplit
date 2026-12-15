@@ -3,7 +3,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  FileSpreadsheet,
   Search,
   Wallet as WalletIcon,
   Building2,
@@ -18,7 +17,7 @@ import type {
   TransactionRecord,
   UserProfile,
 } from '../domain/types.ts';
-import { exportStatementPdf, exportTransactionsCsv } from '../services/exportService.ts';
+import { exportStatementPdf } from '../services/exportService.ts';
 import { TransactionDetailsModal } from './TransactionDetailsModal.tsx';
 
 interface HistoryAndReceiptsViewProps {
@@ -166,20 +165,11 @@ export function HistoryAndReceiptsView({
           <button
             type="button"
             disabled={transactions.length === 0}
-            onClick={() => exportStatementPdf(profile, transactions)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 disabled:opacity-45 whitespace-nowrap cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>PDF Statement</span>
-          </button>
-          <button
-            type="button"
-            disabled={transactions.length === 0}
-            onClick={() => exportTransactionsCsv(transactions)}
+            onClick={() => void exportStatementPdf(profile, transactions)}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#33A7F5] hover:bg-[#2295E8] text-xs font-semibold text-white disabled:opacity-45 whitespace-nowrap cursor-pointer"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Export Statement CSV</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Statement PDF</span>
           </button>
         </div>
       </div>

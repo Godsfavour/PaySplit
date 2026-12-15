@@ -24784,6 +24784,7 @@ var require_express2 = __commonJS({
 // serverVercel.ts
 var serverVercel_exports = {};
 __export(serverVercel_exports, {
+  config: () => config,
   default: () => handler
 });
 module.exports = __toCommonJS(serverVercel_exports);
@@ -25075,13 +25076,13 @@ function getDojahConfig() {
   const providerMode = baseUrl.includes("sandbox.dojah.io") ? "dojah_sandbox" : "dojah_live";
   return { appId, secretKey, baseUrl, senderId, providerMode };
 }
-async function dojahRequest(config, apiPath, init) {
-  const response = await fetch(`${config.baseUrl}${apiPath}`, {
+async function dojahRequest(config2, apiPath, init) {
+  const response = await fetch(`${config2.baseUrl}${apiPath}`, {
     ...init,
     signal: AbortSignal.timeout(15e3),
     headers: {
-      AppId: config.appId,
-      Authorization: config.secretKey,
+      AppId: config2.appId,
+      Authorization: config2.secretKey,
       "Content-Type": "application/json",
       ...init?.headers ?? {}
     }
@@ -25214,6 +25215,13 @@ var OPENAPI_SPEC = {
         responses: { "200": { description: "Authoritative provider confirmation" } }
       }
     },
+    "/api/providers/paystack/sync-dva-deposits": {
+      post: {
+        summary: "Fetch confirmed Paystack Dedicated Virtual Account deposits for authenticated user",
+        security: [{ bearerAuth: [] }],
+        responses: { "200": { description: "Confirmed NGN DVA deposits list" } }
+      }
+    },
     "/api/providers/paystack/webhook": {
       post: {
         summary: "Paystack HMAC-SHA512 webhook receiver",
@@ -25222,6 +25230,18 @@ var OPENAPI_SPEC = {
     }
   }
 };
+var recentWebhookDeposits = [];
+function recordWebhookDeposit(deposit) {
+  const idx = recentWebhookDeposits.findIndex((d) => d.reference === deposit.reference);
+  if (idx >= 0) {
+    recentWebhookDeposits[idx] = deposit;
+    return;
+  }
+  recentWebhookDeposits.push(deposit);
+  if (recentWebhookDeposits.length > 100) {
+    recentWebhookDeposits.shift();
+  }
+}
 function createApiApp() {
   const app = (0, import_express.default)();
   app.set("trust proxy", true);
@@ -25241,8 +25261,8 @@ function createApiApp() {
   });
   app.post("/api/providers/dojah/nigeria/initiate", rateLimit(10, 6e4), requireAuth, async (req, res) => {
     try {
-      const config = getDojahConfig();
-      if (!config) {
+      const config2 = getDojahConfig();
+      if (!config2) {
         res.status(503).json({
           error: "Dojah KYC service is not configured. Add DOJAH_APP_ID and DOJAH_SECRET_KEY in environment variables."
         });
@@ -25259,12 +25279,12 @@ function createApiApp() {
         return;
       }
       let lookupResult = await dojahRequest(
-        config,
+        config2,
         idType === "BVN" ? `/api/v1/kyc/bvn/full?bvn=${encodeURIComponent(digits)}` : `/api/v1/kyc/nin?nin=${encodeURIComponent(digits)}`
       );
       if (idType === "BVN" && !lookupResult.ok && (lookupResult.status === 403 || lookupResult.status === 404)) {
         lookupResult = await dojahRequest(
-          config,
+          config2,
           `/api/v1/kyc/bvn?bvn=${encodeURIComponent(digits)}`
         );
       }
@@ -25274,7 +25294,7 @@ function createApiApp() {
           `Dojah ${idType} lookup failed (HTTP ${lookupResult.status}). Please confirm your 11-digit ${idType} and try again.`
         );
         const msg = lookupResult.status === 401 ? `Dojah authentication failed (${rawErr}). Verify DOJAH_APP_ID, DOJAH_SECRET_KEY, and DOJAH_BASE_URL (use https://sandbox.dojah.io for sandbox keys).` : rawErr;
-        console.warn(`[Dojah] ${idType} lookup failed (${lookupResult.status} on ${config.baseUrl}): ${rawErr}`);
+        console.warn(`[Dojah] ${idType} lookup failed (${lookupResult.status} on ${config2.baseUrl}): ${rawErr}`);
         res.status(lookupResult.status >= 500 ? 502 : 422).json({ error: msg });
         return;
       }
@@ -25289,10 +25309,10 @@ function createApiApp() {
         });
         return;
       }
-      const otpResult = await dojahRequest(config, "/api/v1/messaging/otp", {
+      const otpResult = await dojahRequest(config2, "/api/v1/messaging/otp", {
         method: "POST",
         body: JSON.stringify({
-          sender_id: config.senderId,
+          sender_id: config2.senderId,
           destination: smsDestination,
           channel: "sms",
           length: 4,
@@ -25303,7 +25323,7 @@ function createApiApp() {
         const otpEntity = otpResult.data?.entity;
         return Array.isArray(otpEntity) ? otpEntity[0]?.reference_id : otpEntity?.reference_id ?? otpResult.data?.reference_id;
       })();
-      if ((!otpResult.ok || !otpReferenceId) && config.providerMode === "dojah_sandbox") {
+      if ((!otpResult.ok || !otpReferenceId) && config2.providerMode === "dojah_sandbox") {
         otpReferenceId = `SANDBOX_SIMULATED_${import_node_crypto.default.randomBytes(6).toString("hex")}`;
         console.warn("[Dojah Sandbox Fallback] SMS OTP dispatch encountered low balance/restriction. Falling back to sandbox simulated OTP mode.");
       }
@@ -25334,7 +25354,7 @@ function createApiApp() {
         maskedPhone,
         otpReferenceId,
         otpVerified: false,
-        providerMode: config.providerMode,
+        providerMode: config2.providerMode,
         createdAt: now,
         expiresAt: now + KYC_SESSION_TTL_MS
       };
@@ -25344,7 +25364,7 @@ function createApiApp() {
         maskedPhone,
         maskedIdentifier,
         identifierHash,
-        provider: config.providerMode
+        provider: config2.providerMode
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : "Unexpected network error";
@@ -25354,8 +25374,8 @@ function createApiApp() {
   });
   app.post("/api/providers/dojah/otp/verify", rateLimit(15, 6e4), requireAuth, async (req, res) => {
     try {
-      const config = getDojahConfig();
-      if (!config) {
+      const config2 = getDojahConfig();
+      if (!config2) {
         res.status(503).json({
           error: "Dojah KYC service is not configured. Add DOJAH_APP_ID and DOJAH_SECRET_KEY in environment variables."
         });
@@ -25384,7 +25404,7 @@ function createApiApp() {
         return;
       }
       const validateRes = await dojahRequest(
-        config,
+        config2,
         `/api/v1/messaging/otp/validate?code=${encodeURIComponent(cleanCode)}&reference_id=${encodeURIComponent(session.otpReferenceId)}`
       );
       if (!validateRes.ok || validateRes.data?.entity?.valid !== true) {
@@ -25405,8 +25425,8 @@ function createApiApp() {
   });
   app.post("/api/providers/dojah/otp/resend", rateLimit(5, 6e4), requireAuth, async (req, res) => {
     try {
-      const config = getDojahConfig();
-      if (!config) {
+      const config2 = getDojahConfig();
+      if (!config2) {
         res.status(503).json({
           error: "Dojah KYC service is not configured. Add DOJAH_APP_ID and DOJAH_SECRET_KEY in environment variables."
         });
@@ -25419,10 +25439,10 @@ function createApiApp() {
         res.status(400).json({ error: "Verification session expired or not found. Restart verification." });
         return;
       }
-      const otpResult = await dojahRequest(config, "/api/v1/messaging/otp", {
+      const otpResult = await dojahRequest(config2, "/api/v1/messaging/otp", {
         method: "POST",
         body: JSON.stringify({
-          sender_id: config.senderId,
+          sender_id: config2.senderId,
           destination: session.phone,
           channel: "sms",
           length: 4,
@@ -25431,7 +25451,7 @@ function createApiApp() {
       });
       const otpEntity = otpResult.data?.entity;
       let otpReferenceId = Array.isArray(otpEntity) ? otpEntity[0]?.reference_id : otpEntity?.reference_id ?? otpResult.data?.reference_id;
-      if ((!otpResult.ok || !otpReferenceId) && config.providerMode === "dojah_sandbox") {
+      if ((!otpResult.ok || !otpReferenceId) && config2.providerMode === "dojah_sandbox") {
         otpReferenceId = `SANDBOX_SIMULATED_${import_node_crypto.default.randomBytes(6).toString("hex")}`;
       }
       if (!otpReferenceId) {
@@ -25449,8 +25469,8 @@ function createApiApp() {
   });
   app.post("/api/providers/dojah/document/analyze", rateLimit(10, 6e4), requireAuth, async (req, res) => {
     try {
-      const config = getDojahConfig();
-      if (!config) {
+      const config2 = getDojahConfig();
+      if (!config2) {
         res.status(503).json({
           error: "Dojah KYC service is not configured. Add DOJAH_APP_ID and DOJAH_SECRET_KEY in environment variables."
         });
@@ -25466,7 +25486,7 @@ function createApiApp() {
         res.status(400).json({ error: parsedImg.error });
         return;
       }
-      const docRes = await dojahRequest(config, "/api/v1/document/analysis", {
+      const docRes = await dojahRequest(config2, "/api/v1/document/analysis", {
         method: "POST",
         body: JSON.stringify({
           input_type: "base64",
@@ -25499,7 +25519,7 @@ function createApiApp() {
         identifierHash,
         maskedPhone: "",
         otpVerified: true,
-        providerMode: config.providerMode,
+        providerMode: config2.providerMode,
         createdAt: now,
         expiresAt: now + KYC_SESSION_TTL_MS
       });
@@ -25507,7 +25527,7 @@ function createApiApp() {
         sessionId,
         maskedIdentifier,
         identifierHash,
-        provider: config.providerMode
+        provider: config2.providerMode
       });
     } catch {
       res.status(500).json({ error: "Unable to analyze identity document with Dojah." });
@@ -25515,8 +25535,8 @@ function createApiApp() {
   });
   app.post("/api/providers/dojah/liveness", rateLimit(10, 6e4), requireAuth, async (req, res) => {
     try {
-      const config = getDojahConfig();
-      if (!config) {
+      const config2 = getDojahConfig();
+      if (!config2) {
         res.status(503).json({
           error: "Dojah KYC service is not configured. Add DOJAH_APP_ID and DOJAH_SECRET_KEY in environment variables."
         });
@@ -25538,7 +25558,7 @@ function createApiApp() {
         res.status(400).json({ error: parsedSelfie.error });
         return;
       }
-      const livenessRes = await dojahRequest(config, "/api/v1/ml/liveness", {
+      const livenessRes = await dojahRequest(config2, "/api/v1/ml/liveness", {
         method: "POST",
         body: JSON.stringify({ image: parsedSelfie.cleanBase64 })
       });
@@ -25556,7 +25576,7 @@ function createApiApp() {
       if (session.region === "nigeria" && session.identifier) {
         const verifyEndpoint = session.idType === "BVN" ? "/api/v1/kyc/bvn/verify" : "/api/v1/kyc/nin/verify";
         const verifyBody = session.idType === "BVN" ? { bvn: session.identifier, selfie_image: parsedSelfie.cleanBase64 } : { nin: session.identifier, selfie_image: parsedSelfie.cleanBase64 };
-        const matchRes = await dojahRequest(config, verifyEndpoint, {
+        const matchRes = await dojahRequest(config2, verifyEndpoint, {
           method: "POST",
           body: JSON.stringify(verifyBody)
         });
@@ -25578,8 +25598,8 @@ function createApiApp() {
         idType: session.idType,
         maskedIdentifier: session.maskedIdentifier,
         identifierHash: session.identifierHash,
-        provider: config.providerMode,
-        providerReference: `${config.providerMode === "dojah_live" ? "DOJ_LIVE" : "DOJ_SBX"}_${import_node_crypto.default.randomBytes(6).toString("hex").toUpperCase()}`
+        provider: config2.providerMode,
+        providerReference: `${config2.providerMode === "dojah_live" ? "DOJ_LIVE" : "DOJ_SBX"}_${import_node_crypto.default.randomBytes(6).toString("hex").toUpperCase()}`
       };
       session.identifier = void 0;
       if (sessionId && kycSessions.has(sessionId)) {
@@ -25777,27 +25797,320 @@ function createApiApp() {
       }
     }
   );
+  app.post("/api/providers/paystack/sync-dva-deposits", rateLimit(20, 6e4), requireAuth, async (req, res) => {
+    try {
+      const userEmail = (req.user?.email ?? "").trim().toLowerCase();
+      const { accountNumber, providerReference, triggerRequery } = req.body;
+      const cleanAcct = String(accountNumber ?? "").replace(/\D/g, "");
+      const cleanProviderRef = String(providerReference ?? "").trim();
+      const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+      const hasPaystackKey = Boolean(
+        paystackKey && (paystackKey.startsWith("sk_test_") || paystackKey.startsWith("sk_live_"))
+      );
+      const depositMap = /* @__PURE__ */ new Map();
+      const parseMetadataObject = (rawMeta) => {
+        if (!rawMeta) return {};
+        if (typeof rawMeta === "string") {
+          try {
+            const parsed = JSON.parse(rawMeta);
+            return parsed && typeof parsed === "object" ? parsed : {};
+          } catch {
+            return {};
+          }
+        }
+        return typeof rawMeta === "object" ? rawMeta : {};
+      };
+      const extractMetaCustomField = (meta, fieldName) => {
+        const fields = Array.isArray(meta.custom_fields) ? meta.custom_fields : [];
+        for (const f of fields) {
+          if (f && typeof f === "object") {
+            const obj = f;
+            if (obj.variable_name === fieldName && obj.value !== void 0 && obj.value !== null) {
+              return String(obj.value);
+            }
+          }
+        }
+        return "";
+      };
+      for (const item of recentWebhookDeposits) {
+        const emailMatches = Boolean(userEmail && item.customerEmail.toLowerCase() === userEmail);
+        if (emailMatches && (!cleanAcct || !item.receiverAccountNumber || item.receiverAccountNumber === cleanAcct)) {
+          depositMap.set(item.reference, {
+            reference: item.reference,
+            amountKobo: item.amountKobo,
+            paidAt: item.paidAt,
+            receiverAccountNumber: item.receiverAccountNumber || void 0,
+            receiverBank: item.receiverBank || void 0,
+            provider: "paystack_sandbox"
+          });
+        }
+      }
+      if (!hasPaystackKey || !paystackKey) {
+        if (depositMap.size > 0) {
+          const deposits2 = Array.from(depositMap.values()).sort((a, b) => a.paidAt.localeCompare(b.paidAt));
+          res.json({ deposits: deposits2, checkedTransactions: deposits2.length });
+          return;
+        }
+        res.status(503).json({
+          error: "PAYSTACK_SECRET_KEY is not configured on this server. Add your Paystack Secret Key (sk_test_... or sk_live_...) in Secrets / Environment Variables."
+        });
+        return;
+      }
+      const customerIds = /* @__PURE__ */ new Set();
+      let verifiedDvaOwner = false;
+      let verifiedDvaCustomerId = null;
+      let verifiedDvaCustomerEmail = "";
+      let verifiedProviderSlug = "";
+      if (userEmail) {
+        try {
+          const custRes = await fetch(
+            `https://api.paystack.co/customer/${encodeURIComponent(userEmail)}`,
+            {
+              signal: AbortSignal.timeout(1e4),
+              headers: { Authorization: `Bearer ${paystackKey}` }
+            }
+          );
+          const custJson = await custRes.json().catch(() => ({}));
+          if (custRes.ok && custJson.status && typeof custJson.data?.id === "number") {
+            customerIds.add(custJson.data.id);
+          }
+        } catch {
+        }
+      }
+      if (cleanAcct.length === 10) {
+        try {
+          const dvaListRes = await fetch(
+            `https://api.paystack.co/dedicated_account?account_number=${encodeURIComponent(cleanAcct)}&perPage=10`,
+            {
+              signal: AbortSignal.timeout(1e4),
+              headers: { Authorization: `Bearer ${paystackKey}` }
+            }
+          );
+          const dvaListJson = await dvaListRes.json().catch(() => ({}));
+          const matchedDva = dvaListRes.ok && dvaListJson.status && Array.isArray(dvaListJson.data) ? dvaListJson.data.find((d) => String(d.account_number ?? "").replace(/\D/g, "") === cleanAcct) : void 0;
+          if (matchedDva) {
+            const dvaEmail = String(matchedDva.customer?.email ?? "").trim().toLowerCase();
+            const expectedIdRef = matchedDva.id ? `PSK_DVA_${matchedDva.id}` : "";
+            const expectedCustRef = matchedDva.customer?.customer_code ? `PSK_DVA_${matchedDva.customer.customer_code}` : "";
+            const refMatches = Boolean(
+              cleanProviderRef && (expectedIdRef && cleanProviderRef === expectedIdRef || expectedCustRef && cleanProviderRef === expectedCustRef)
+            );
+            const emailMatches = Boolean(userEmail && dvaEmail && dvaEmail === userEmail);
+            if (emailMatches || refMatches) {
+              verifiedDvaOwner = true;
+              verifiedDvaCustomerEmail = dvaEmail;
+              verifiedProviderSlug = String(matchedDva.bank?.slug ?? "").trim();
+              if (typeof matchedDva.customer?.id === "number") {
+                verifiedDvaCustomerId = matchedDva.customer.id;
+                customerIds.add(matchedDva.customer.id);
+              }
+            }
+          }
+        } catch {
+        }
+      }
+      if (verifiedDvaOwner && cleanAcct) {
+        for (const item of recentWebhookDeposits) {
+          if (item.receiverAccountNumber === cleanAcct) {
+            depositMap.set(item.reference, {
+              reference: item.reference,
+              amountKobo: item.amountKobo,
+              paidAt: item.paidAt,
+              receiverAccountNumber: item.receiverAccountNumber || void 0,
+              receiverBank: item.receiverBank || void 0,
+              provider: "paystack_sandbox"
+            });
+          }
+        }
+      }
+      const urlsToQuery = [];
+      for (const cid of customerIds) {
+        urlsToQuery.push(`https://api.paystack.co/transaction?customer=${cid}&perPage=50&page=1`);
+      }
+      urlsToQuery.push("https://api.paystack.co/transaction?perPage=50&page=1");
+      const seenTxKeys = /* @__PURE__ */ new Set();
+      const candidateTxs = [];
+      let successfulApiQueries = 0;
+      let lastPaystackError = "";
+      let lastPaystackStatus = 502;
+      for (const txUrl of urlsToQuery) {
+        try {
+          const txRes = await fetch(txUrl, {
+            signal: AbortSignal.timeout(12e3),
+            headers: { Authorization: `Bearer ${paystackKey}` }
+          });
+          const txJson = await txRes.json().catch(() => ({}));
+          if (txRes.ok && txJson.status && Array.isArray(txJson.data)) {
+            successfulApiQueries += 1;
+            for (const tx of txJson.data) {
+              const key = String(tx.id ?? tx.reference ?? "");
+              if (!key || seenTxKeys.has(key)) continue;
+              seenTxKeys.add(key);
+              candidateTxs.push(tx);
+            }
+          } else {
+            lastPaystackStatus = txRes.status === 401 ? 401 : 502;
+            lastPaystackError = txJson.message || `Paystack returned HTTP ${txRes.status}`;
+          }
+        } catch (err) {
+          lastPaystackStatus = 502;
+          lastPaystackError = err instanceof Error ? err.message : "Unable to reach Paystack API";
+        }
+      }
+      if (successfulApiQueries === 0 && depositMap.size === 0) {
+        res.status(lastPaystackStatus).json({
+          error: `Paystack deposit lookup failed: ${lastPaystackError || "Unable to query Paystack transactions."}`
+        });
+        return;
+      }
+      let detailLookups = 0;
+      for (const rawTx of candidateTxs) {
+        let tx = rawTx;
+        if (String(tx.status ?? "").toLowerCase() !== "success") continue;
+        if (tx.currency && String(tx.currency).toUpperCase() !== "NGN") continue;
+        const reference = typeof tx.reference === "string" ? tx.reference.trim() : "";
+        const amountKobo = typeof tx.amount === "number" ? Math.trunc(tx.amount) : Number.parseInt(String(tx.amount ?? "0"), 10);
+        if (!reference || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) continue;
+        let meta = parseMetadataObject(tx.metadata);
+        let receiverAcct = String(
+          meta.receiver_account_number ?? extractMetaCustomField(meta, "receiver_account_number") ?? tx.authorization?.receiver_bank_account_number ?? ""
+        ).replace(/\D/g, "");
+        let channel = String(tx.channel ?? tx.authorization?.channel ?? "").toLowerCase();
+        let txEmail = String(tx.customer?.email ?? "").trim().toLowerCase();
+        const txCustMatches = Boolean(
+          userEmail && txEmail === userEmail || verifiedDvaOwner && (verifiedDvaCustomerId && tx.customer?.id === verifiedDvaCustomerId || verifiedDvaCustomerEmail && txEmail === verifiedDvaCustomerEmail)
+        );
+        if (!receiverAcct && typeof tx.id === "number" && detailLookups < 10 && (txCustMatches || channel === "dedicated_nuban" || channel === "bank_transfer")) {
+          detailLookups += 1;
+          try {
+            const detailRes = await fetch(`https://api.paystack.co/transaction/${tx.id}`, {
+              signal: AbortSignal.timeout(8e3),
+              headers: { Authorization: `Bearer ${paystackKey}` }
+            });
+            const detailJson = await detailRes.json().catch(() => ({}));
+            if (detailRes.ok && detailJson.status && detailJson.data) {
+              tx = detailJson.data;
+              meta = parseMetadataObject(tx.metadata);
+              receiverAcct = String(
+                meta.receiver_account_number ?? extractMetaCustomField(meta, "receiver_account_number") ?? tx.authorization?.receiver_bank_account_number ?? ""
+              ).replace(/\D/g, "");
+              channel = String(tx.channel ?? tx.authorization?.channel ?? channel).toLowerCase();
+              txEmail = String(tx.customer?.email ?? txEmail).trim().toLowerCase();
+            }
+          } catch {
+          }
+        }
+        const receiverBank = String(
+          meta.receiver_bank ?? extractMetaCustomField(meta, "receiver_bank") ?? tx.authorization?.receiver_bank ?? "Paystack DVA"
+        ).trim();
+        const belongsToUser = Boolean(userEmail && txEmail === userEmail) || Boolean(
+          verifiedDvaOwner && (cleanAcct && receiverAcct === cleanAcct || verifiedDvaCustomerId && tx.customer?.id === verifiedDvaCustomerId || verifiedDvaCustomerEmail && txEmail === verifiedDvaCustomerEmail)
+        );
+        const isDvaTransfer = channel === "dedicated_nuban" || Boolean(receiverAcct);
+        if (!belongsToUser || !isDvaTransfer) continue;
+        if (cleanAcct && receiverAcct && receiverAcct !== cleanAcct) continue;
+        depositMap.set(reference, {
+          reference,
+          amountKobo,
+          paidAt: String(tx.paid_at ?? tx.paidAt ?? tx.created_at ?? (/* @__PURE__ */ new Date()).toISOString()),
+          receiverAccountNumber: receiverAcct || void 0,
+          receiverBank: receiverBank || void 0,
+          provider: "paystack_sandbox"
+        });
+      }
+      if (triggerRequery && depositMap.size === 0 && cleanAcct.length === 10) {
+        const slug = verifiedProviderSlug || (paystackKey.startsWith("sk_test_") ? "test-bank" : "wema-bank");
+        try {
+          await fetch(
+            `https://api.paystack.co/dedicated_account/requery?account_number=${encodeURIComponent(cleanAcct)}&provider_slug=${encodeURIComponent(slug)}`,
+            {
+              signal: AbortSignal.timeout(8e3),
+              headers: { Authorization: `Bearer ${paystackKey}` }
+            }
+          );
+        } catch {
+        }
+      }
+      const deposits = Array.from(depositMap.values()).sort(
+        (a, b) => a.paidAt.localeCompare(b.paidAt)
+      );
+      res.json({ deposits });
+    } catch {
+      res.status(500).json({ error: "Unable to sync Paystack Dedicated Virtual Account deposits." });
+    }
+  });
   app.post("/api/providers/paystack/webhook", async (req, res) => {
-    const signature = String(req.headers["x-paystack-signature"] ?? "");
-    const secret = (process.env.PAYSTACK_WEBHOOK_SECRET || process.env.PAYSTACK_SECRET_KEY || "").trim();
-    const rawBody = req.rawBody ?? JSON.stringify(req.body ?? {});
-    if (!secret) {
+    const signature = String(req.headers["x-paystack-signature"] ?? "").trim();
+    const candidateSecrets = Array.from(
+      new Set(
+        [process.env.PAYSTACK_SECRET_KEY, process.env.PAYSTACK_WEBHOOK_SECRET].map((s) => (s ?? "").trim()).filter(Boolean)
+      )
+    );
+    if (candidateSecrets.length === 0) {
       res.status(503).json({ error: "Webhook secret not configured on server" });
       return;
     }
-    const valid = await verifyPaystackWebhookSignature({
-      rawBody,
-      signatureHeader: signature,
-      secret
-    });
+    if (!signature) {
+      res.status(401).json({ error: "Missing Paystack webhook signature" });
+      return;
+    }
+    const rawBody = req.rawBody ?? JSON.stringify(req.body ?? {});
+    let valid = false;
+    for (const secret of candidateSecrets) {
+      if (await verifyPaystackWebhookSignature({
+        rawBody,
+        signatureHeader: signature,
+        secret
+      })) {
+        valid = true;
+        break;
+      }
+    }
+    const bodyObj = req.body && typeof req.body === "object" ? req.body : {};
+    const bodyData = bodyObj.data && typeof bodyObj.data === "object" ? bodyObj.data : {};
+    const bodyRef = typeof bodyData.reference === "string" ? bodyData.reference.trim() : "";
+    const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+    if (!valid && !req.rawBody && bodyRef && paystackKey) {
+      try {
+        const verifyRes = await fetch(
+          `https://api.paystack.co/transaction/verify/${encodeURIComponent(bodyRef)}`,
+          {
+            signal: AbortSignal.timeout(1e4),
+            headers: { Authorization: `Bearer ${paystackKey}` }
+          }
+        );
+        const verifyJson = await verifyRes.json().catch(() => ({}));
+        if (verifyRes.ok && verifyJson.status && verifyJson.data?.status === "success" && verifyJson.data?.reference === bodyRef && verifyJson.data?.amount === bodyData.amount) {
+          valid = true;
+        }
+      } catch {
+      }
+    }
     if (!valid) {
       res.status(401).json({ error: "Invalid webhook signature" });
       return;
     }
-    const normalized = normalizePaystackEvent(req.body ?? {});
+    const normalized = normalizePaystackEvent(bodyObj);
     if (!normalized) {
       res.status(400).json({ error: "Unsupported or malformed event payload" });
       return;
+    }
+    if (normalized.status === "Confirmed") {
+      const metadata = bodyData.metadata && typeof bodyData.metadata === "object" ? bodyData.metadata : {};
+      const authorization = bodyData.authorization && typeof bodyData.authorization === "object" ? bodyData.authorization : {};
+      const customer = bodyData.customer && typeof bodyData.customer === "object" ? bodyData.customer : {};
+      recordWebhookDeposit({
+        reference: normalized.reference,
+        amountKobo: normalized.amountKobo,
+        currency: typeof bodyData.currency === "string" ? bodyData.currency : "NGN",
+        paidAt: String(bodyData.paid_at ?? bodyData.paidAt ?? bodyData.created_at ?? (/* @__PURE__ */ new Date()).toISOString()),
+        channel: String(bodyData.channel ?? authorization.channel ?? ""),
+        customerEmail: String(customer.email ?? normalized.customerEmail ?? ""),
+        receiverAccountNumber: String(
+          metadata.receiver_account_number ?? authorization.receiver_bank_account_number ?? ""
+        ).replace(/\D/g, ""),
+        receiverBank: String(metadata.receiver_bank ?? authorization.receiver_bank ?? "Paystack DVA")
+      });
     }
     res.status(200).json({ received: true, normalized });
   });
@@ -25813,6 +26126,11 @@ function createApiApp() {
 }
 
 // serverVercel.ts
+var config = {
+  api: {
+    bodyParser: false
+  }
+};
 var cachedApp = null;
 function handler(req, res) {
   try {
@@ -25829,6 +26147,10 @@ function handler(req, res) {
     res.end(JSON.stringify({ error: message }));
   }
 }
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  config
+});
 /*! Bundled license information:
 
 depd/index.js:

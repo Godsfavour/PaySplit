@@ -419,6 +419,13 @@ const OPENAPI_SPEC = {
         responses: { '200': { description: 'Authoritative provider confirmation' } },
       },
     },
+    '/api/providers/paystack/sync-dva-deposits': {
+      post: {
+        summary: 'Fetch confirmed Paystack Dedicated Virtual Account deposits for authenticated user',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Confirmed NGN DVA deposits list' } },
+      },
+    },
     '/api/providers/paystack/webhook': {
       post: {
         summary: 'Paystack HMAC-SHA512 webhook receiver',
@@ -427,6 +434,31 @@ const OPENAPI_SPEC = {
     },
   },
 };
+
+interface BufferedWebhookDeposit {
+  reference: string;
+  amountKobo: number;
+  currency: string;
+  paidAt: string;
+  channel: string;
+  customerEmail: string;
+  receiverAccountNumber: string;
+  receiverBank: string;
+}
+
+const recentWebhookDeposits: BufferedWebhookDeposit[] = [];
+
+function recordWebhookDeposit(deposit: BufferedWebhookDeposit) {
+  const idx = recentWebhookDeposits.findIndex((d) => d.reference === deposit.reference);
+  if (idx >= 0) {
+    recentWebhookDeposits[idx] = deposit;
+    return;
+  }
+  recentWebhookDeposits.push(deposit);
+  if (recentWebhookDeposits.length > 100) {
+    recentWebhookDeposits.shift();
+  }
+}
 
 export function createApiApp() {
   const app = express();
@@ -1180,31 +1212,474 @@ export function createApiApp() {
     },
   );
 
+  // --- Sync Confirmed Paystack DVA Deposits for Authenticated User ---
+  app.post('/api/providers/paystack/sync-dva-deposits', rateLimit(20, 60_000), requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const userEmail = (req.user?.email ?? '').trim().toLowerCase();
+      const { accountNumber, providerReference, triggerRequery } = req.body as {
+        accountNumber?: string;
+        providerReference?: string;
+        triggerRequery?: boolean;
+      };
+      const cleanAcct = String(accountNumber ?? '').replace(/\D/g, '');
+      const cleanProviderRef = String(providerReference ?? '').trim();
+      const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+      const hasPaystackKey = Boolean(
+        paystackKey && (paystackKey.startsWith('sk_test_') || paystackKey.startsWith('sk_live_')),
+      );
+
+      const depositMap = new Map<
+        string,
+        {
+          reference: string;
+          amountKobo: number;
+          paidAt: string;
+          receiverAccountNumber?: string;
+          receiverBank?: string;
+          provider: 'paystack_sandbox';
+        }
+      >();
+
+      const parseMetadataObject = (rawMeta: unknown): Record<string, unknown> => {
+        if (!rawMeta) return {};
+        if (typeof rawMeta === 'string') {
+          try {
+            const parsed = JSON.parse(rawMeta) as unknown;
+            return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+          } catch {
+            return {};
+          }
+        }
+        return typeof rawMeta === 'object' ? (rawMeta as Record<string, unknown>) : {};
+      };
+
+      const extractMetaCustomField = (meta: Record<string, unknown>, fieldName: string): string => {
+        const fields = Array.isArray(meta.custom_fields) ? meta.custom_fields : [];
+        for (const f of fields) {
+          if (f && typeof f === 'object') {
+            const obj = f as Record<string, unknown>;
+            if (obj.variable_name === fieldName && obj.value !== undefined && obj.value !== null) {
+              return String(obj.value);
+            }
+          }
+        }
+        return '';
+      };
+
+      // Include any buffered webhook events matching this authenticated user's email
+      for (const item of recentWebhookDeposits) {
+        const emailMatches = Boolean(userEmail && item.customerEmail.toLowerCase() === userEmail);
+        if (emailMatches && (!cleanAcct || !item.receiverAccountNumber || item.receiverAccountNumber === cleanAcct)) {
+          depositMap.set(item.reference, {
+            reference: item.reference,
+            amountKobo: item.amountKobo,
+            paidAt: item.paidAt,
+            receiverAccountNumber: item.receiverAccountNumber || undefined,
+            receiverBank: item.receiverBank || undefined,
+            provider: 'paystack_sandbox',
+          });
+        }
+      }
+
+      if (!hasPaystackKey || !paystackKey) {
+        if (depositMap.size > 0) {
+          const deposits = Array.from(depositMap.values()).sort((a, b) => a.paidAt.localeCompare(b.paidAt));
+          res.json({ deposits, checkedTransactions: deposits.length });
+          return;
+        }
+        res.status(503).json({
+          error:
+            'PAYSTACK_SECRET_KEY is not configured on this server. Add your Paystack Secret Key (sk_test_... or sk_live_...) in Secrets / Environment Variables.',
+        });
+        return;
+      }
+
+      type PaystackTxItem = {
+        id?: number;
+        reference?: string;
+        amount?: number | string;
+        status?: string;
+        currency?: string;
+        channel?: string;
+        paid_at?: string;
+        paidAt?: string;
+        created_at?: string;
+        metadata?: unknown;
+        authorization?: {
+          channel?: string;
+          receiver_bank_account_number?: string;
+          receiver_bank?: string;
+        };
+        customer?: { id?: number; email?: string; customer_code?: string };
+      };
+
+      const customerIds = new Set<number>();
+      let verifiedDvaOwner = false;
+      let verifiedDvaCustomerId: number | null = null;
+      let verifiedDvaCustomerEmail = '';
+      let verifiedProviderSlug = '';
+
+      if (userEmail) {
+        try {
+          const custRes = await fetch(
+            `https://api.paystack.co/customer/${encodeURIComponent(userEmail)}`,
+            {
+              signal: AbortSignal.timeout(10_000),
+              headers: { Authorization: `Bearer ${paystackKey}` },
+            },
+          );
+          const custJson = (await custRes.json().catch(() => ({}))) as {
+            status?: boolean;
+            data?: { id?: number };
+          };
+          if (custRes.ok && custJson.status && typeof custJson.data?.id === 'number') {
+            customerIds.add(custJson.data.id);
+          }
+        } catch {
+          // Continue with dedicated_account & transaction lookups
+        }
+      }
+
+      if (cleanAcct.length === 10) {
+        try {
+          const dvaListRes = await fetch(
+            `https://api.paystack.co/dedicated_account?account_number=${encodeURIComponent(cleanAcct)}&perPage=10`,
+            {
+              signal: AbortSignal.timeout(10_000),
+              headers: { Authorization: `Bearer ${paystackKey}` },
+            },
+          );
+          const dvaListJson = (await dvaListRes.json().catch(() => ({}))) as {
+            status?: boolean;
+            data?: Array<{
+              id?: number;
+              account_number?: string;
+              bank?: { slug?: string; name?: string };
+              customer?: { id?: number; email?: string; customer_code?: string };
+            }>;
+          };
+          const matchedDva =
+            dvaListRes.ok && dvaListJson.status && Array.isArray(dvaListJson.data)
+              ? dvaListJson.data.find((d) => String(d.account_number ?? '').replace(/\D/g, '') === cleanAcct)
+              : undefined;
+
+          if (matchedDva) {
+            const dvaEmail = String(matchedDva.customer?.email ?? '').trim().toLowerCase();
+            const expectedIdRef = matchedDva.id ? `PSK_DVA_${matchedDva.id}` : '';
+            const expectedCustRef = matchedDva.customer?.customer_code
+              ? `PSK_DVA_${matchedDva.customer.customer_code}`
+              : '';
+            const refMatches = Boolean(
+              cleanProviderRef &&
+                ((expectedIdRef && cleanProviderRef === expectedIdRef) ||
+                  (expectedCustRef && cleanProviderRef === expectedCustRef)),
+            );
+            const emailMatches = Boolean(userEmail && dvaEmail && dvaEmail === userEmail);
+
+            if (emailMatches || refMatches) {
+              verifiedDvaOwner = true;
+              verifiedDvaCustomerEmail = dvaEmail;
+              verifiedProviderSlug = String(matchedDva.bank?.slug ?? '').trim();
+              if (typeof matchedDva.customer?.id === 'number') {
+                verifiedDvaCustomerId = matchedDva.customer.id;
+                customerIds.add(matchedDva.customer.id);
+              }
+            }
+          }
+        } catch {
+          // Continue with transaction lookup
+        }
+      }
+
+      // Now that we may have verified DVA ownership, also include matching buffered webhook deposits
+      if (verifiedDvaOwner && cleanAcct) {
+        for (const item of recentWebhookDeposits) {
+          if (item.receiverAccountNumber === cleanAcct) {
+            depositMap.set(item.reference, {
+              reference: item.reference,
+              amountKobo: item.amountKobo,
+              paidAt: item.paidAt,
+              receiverAccountNumber: item.receiverAccountNumber || undefined,
+              receiverBank: item.receiverBank || undefined,
+              provider: 'paystack_sandbox',
+            });
+          }
+        }
+      }
+
+      const urlsToQuery: string[] = [];
+      for (const cid of customerIds) {
+        urlsToQuery.push(`https://api.paystack.co/transaction?customer=${cid}&perPage=50&page=1`);
+      }
+      urlsToQuery.push('https://api.paystack.co/transaction?perPage=50&page=1');
+
+      const seenTxKeys = new Set<string>();
+      const candidateTxs: PaystackTxItem[] = [];
+      let successfulApiQueries = 0;
+      let lastPaystackError = '';
+      let lastPaystackStatus = 502;
+
+      for (const txUrl of urlsToQuery) {
+        try {
+          const txRes = await fetch(txUrl, {
+            signal: AbortSignal.timeout(12_000),
+            headers: { Authorization: `Bearer ${paystackKey}` },
+          });
+          const txJson = (await txRes.json().catch(() => ({}))) as {
+            status?: boolean;
+            message?: string;
+            data?: PaystackTxItem[];
+          };
+
+          if (txRes.ok && txJson.status && Array.isArray(txJson.data)) {
+            successfulApiQueries += 1;
+            for (const tx of txJson.data) {
+              const key = String(tx.id ?? tx.reference ?? '');
+              if (!key || seenTxKeys.has(key)) continue;
+              seenTxKeys.add(key);
+              candidateTxs.push(tx);
+            }
+          } else {
+            lastPaystackStatus = txRes.status === 401 ? 401 : 502;
+            lastPaystackError = txJson.message || `Paystack returned HTTP ${txRes.status}`;
+          }
+        } catch (err) {
+          lastPaystackStatus = 502;
+          lastPaystackError = err instanceof Error ? err.message : 'Unable to reach Paystack API';
+        }
+      }
+
+      if (successfulApiQueries === 0 && depositMap.size === 0) {
+        res.status(lastPaystackStatus).json({
+          error: `Paystack deposit lookup failed: ${lastPaystackError || 'Unable to query Paystack transactions.'}`,
+        });
+        return;
+      }
+
+      let detailLookups = 0;
+      for (const rawTx of candidateTxs) {
+        let tx = rawTx;
+        if (String(tx.status ?? '').toLowerCase() !== 'success') continue;
+        if (tx.currency && String(tx.currency).toUpperCase() !== 'NGN') continue;
+
+        const reference = typeof tx.reference === 'string' ? tx.reference.trim() : '';
+        const amountKobo =
+          typeof tx.amount === 'number'
+            ? Math.trunc(tx.amount)
+            : Number.parseInt(String(tx.amount ?? '0'), 10);
+        if (!reference || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) continue;
+
+        let meta = parseMetadataObject(tx.metadata);
+        let receiverAcct = String(
+          meta.receiver_account_number ??
+            extractMetaCustomField(meta, 'receiver_account_number') ??
+            tx.authorization?.receiver_bank_account_number ??
+            '',
+        ).replace(/\D/g, '');
+        let channel = String(tx.channel ?? tx.authorization?.channel ?? '').toLowerCase();
+        let txEmail = String(tx.customer?.email ?? '').trim().toLowerCase();
+
+        const txCustMatches = Boolean(
+          (userEmail && txEmail === userEmail) ||
+            (verifiedDvaOwner &&
+              ((verifiedDvaCustomerId && tx.customer?.id === verifiedDvaCustomerId) ||
+                (verifiedDvaCustomerEmail && txEmail === verifiedDvaCustomerEmail))),
+        );
+
+        // Paystack's list endpoint can omit receiver_bank_account_number / parsed metadata;
+        // verify the individual transaction when needed.
+        if (
+          !receiverAcct &&
+          typeof tx.id === 'number' &&
+          detailLookups < 10 &&
+          (txCustMatches || channel === 'dedicated_nuban' || channel === 'bank_transfer')
+        ) {
+          detailLookups += 1;
+          try {
+            const detailRes = await fetch(`https://api.paystack.co/transaction/${tx.id}`, {
+              signal: AbortSignal.timeout(8_000),
+              headers: { Authorization: `Bearer ${paystackKey}` },
+            });
+            const detailJson = (await detailRes.json().catch(() => ({}))) as {
+              status?: boolean;
+              data?: PaystackTxItem;
+            };
+            if (detailRes.ok && detailJson.status && detailJson.data) {
+              tx = detailJson.data;
+              meta = parseMetadataObject(tx.metadata);
+              receiverAcct = String(
+                meta.receiver_account_number ??
+                  extractMetaCustomField(meta, 'receiver_account_number') ??
+                  tx.authorization?.receiver_bank_account_number ??
+                  '',
+              ).replace(/\D/g, '');
+              channel = String(tx.channel ?? tx.authorization?.channel ?? channel).toLowerCase();
+              txEmail = String(tx.customer?.email ?? txEmail).trim().toLowerCase();
+            }
+          } catch {
+            // Keep list transaction values
+          }
+        }
+
+        const receiverBank = String(
+          meta.receiver_bank ??
+            extractMetaCustomField(meta, 'receiver_bank') ??
+            tx.authorization?.receiver_bank ??
+            'Paystack DVA',
+        ).trim();
+
+        const belongsToUser =
+          Boolean(userEmail && txEmail === userEmail) ||
+          Boolean(
+            verifiedDvaOwner &&
+              ((cleanAcct && receiverAcct === cleanAcct) ||
+                (verifiedDvaCustomerId && tx.customer?.id === verifiedDvaCustomerId) ||
+                (verifiedDvaCustomerEmail && txEmail === verifiedDvaCustomerEmail)),
+          );
+        const isDvaTransfer = channel === 'dedicated_nuban' || Boolean(receiverAcct);
+
+        if (!belongsToUser || !isDvaTransfer) continue;
+        if (cleanAcct && receiverAcct && receiverAcct !== cleanAcct) continue;
+
+        depositMap.set(reference, {
+          reference,
+          amountKobo,
+          paidAt: String(tx.paid_at ?? tx.paidAt ?? tx.created_at ?? new Date().toISOString()),
+          receiverAccountNumber: receiverAcct || undefined,
+          receiverBank: receiverBank || undefined,
+          provider: 'paystack_sandbox',
+        });
+      }
+
+      if (triggerRequery && depositMap.size === 0 && cleanAcct.length === 10) {
+        const slug = verifiedProviderSlug || (paystackKey.startsWith('sk_test_') ? 'test-bank' : 'wema-bank');
+        try {
+          await fetch(
+            `https://api.paystack.co/dedicated_account/requery?account_number=${encodeURIComponent(cleanAcct)}&provider_slug=${encodeURIComponent(slug)}`,
+            {
+              signal: AbortSignal.timeout(8_000),
+              headers: { Authorization: `Bearer ${paystackKey}` },
+            },
+          );
+        } catch {
+          // Requery is asynchronous and rate-limited by Paystack
+        }
+      }
+
+      const deposits = Array.from(depositMap.values()).sort((a, b) =>
+        a.paidAt.localeCompare(b.paidAt),
+      );
+
+      res.json({ deposits });
+    } catch {
+      res.status(500).json({ error: 'Unable to sync Paystack Dedicated Virtual Account deposits.' });
+    }
+  });
+
   // --- Paystack Webhook Endpoint (HMAC-SHA512 verified) ---
   app.post('/api/providers/paystack/webhook', async (req: AuthRequest, res) => {
-    const signature = String(req.headers['x-paystack-signature'] ?? '');
-    const secret = (process.env.PAYSTACK_WEBHOOK_SECRET || process.env.PAYSTACK_SECRET_KEY || '').trim();
-    const rawBody = req.rawBody ?? JSON.stringify(req.body ?? {});
+    const signature = String(req.headers['x-paystack-signature'] ?? '').trim();
+    const candidateSecrets = Array.from(
+      new Set(
+        [process.env.PAYSTACK_SECRET_KEY, process.env.PAYSTACK_WEBHOOK_SECRET]
+          .map((s) => (s ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
 
-    if (!secret) {
+    if (candidateSecrets.length === 0) {
       res.status(503).json({ error: 'Webhook secret not configured on server' });
       return;
     }
 
-    const valid = await verifyPaystackWebhookSignature({
-      rawBody,
-      signatureHeader: signature,
-      secret,
-    });
+    if (!signature) {
+      res.status(401).json({ error: 'Missing Paystack webhook signature' });
+      return;
+    }
+
+    const rawBody = req.rawBody ?? JSON.stringify(req.body ?? {});
+    let valid = false;
+    for (const secret of candidateSecrets) {
+      if (
+        await verifyPaystackWebhookSignature({
+          rawBody,
+          signatureHeader: signature,
+          secret,
+        })
+      ) {
+        valid = true;
+        break;
+      }
+    }
+
+    // Fallback when a serverless proxy pre-parsed req.body before Express could capture raw bytes:
+    // authoritatively confirm the transaction directly with Paystack's API.
+    const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const bodyData = (bodyObj.data && typeof bodyObj.data === 'object' ? bodyObj.data : {}) as Record<string, unknown>;
+    const bodyRef = typeof bodyData.reference === 'string' ? bodyData.reference.trim() : '';
+    const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+
+    if (!valid && !req.rawBody && bodyRef && paystackKey) {
+      try {
+        const verifyRes = await fetch(
+          `https://api.paystack.co/transaction/verify/${encodeURIComponent(bodyRef)}`,
+          {
+            signal: AbortSignal.timeout(10_000),
+            headers: { Authorization: `Bearer ${paystackKey}` },
+          },
+        );
+        const verifyJson = (await verifyRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          data?: { status?: string; reference?: string; amount?: number };
+        };
+        if (
+          verifyRes.ok &&
+          verifyJson.status &&
+          verifyJson.data?.status === 'success' &&
+          verifyJson.data?.reference === bodyRef &&
+          verifyJson.data?.amount === bodyData.amount
+        ) {
+          valid = true;
+        }
+      } catch {
+        // Keep valid = false
+      }
+    }
+
     if (!valid) {
       res.status(401).json({ error: 'Invalid webhook signature' });
       return;
     }
 
-    const normalized = normalizePaystackEvent((req.body ?? {}) as Record<string, unknown>);
+    const normalized = normalizePaystackEvent(bodyObj);
     if (!normalized) {
       res.status(400).json({ error: 'Unsupported or malformed event payload' });
       return;
+    }
+
+    if (normalized.status === 'Confirmed') {
+      const metadata = (bodyData.metadata && typeof bodyData.metadata === 'object'
+        ? bodyData.metadata
+        : {}) as Record<string, unknown>;
+      const authorization = (bodyData.authorization && typeof bodyData.authorization === 'object'
+        ? bodyData.authorization
+        : {}) as Record<string, unknown>;
+      const customer = (bodyData.customer && typeof bodyData.customer === 'object'
+        ? bodyData.customer
+        : {}) as Record<string, unknown>;
+
+      recordWebhookDeposit({
+        reference: normalized.reference,
+        amountKobo: normalized.amountKobo,
+        currency: typeof bodyData.currency === 'string' ? bodyData.currency : 'NGN',
+        paidAt: String(bodyData.paid_at ?? bodyData.paidAt ?? bodyData.created_at ?? new Date().toISOString()),
+        channel: String(bodyData.channel ?? authorization.channel ?? ''),
+        customerEmail: String(customer.email ?? normalized.customerEmail ?? ''),
+        receiverAccountNumber: String(
+          metadata.receiver_account_number ?? authorization.receiver_bank_account_number ?? '',
+        ).replace(/\D/g, ''),
+        receiverBank: String(metadata.receiver_bank ?? authorization.receiver_bank ?? 'Paystack DVA'),
+      });
     }
 
     res.status(200).json({ received: true, normalized });
