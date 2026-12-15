@@ -993,27 +993,25 @@ export function createApiApp() {
         }
 
         let preferredBank = isTestMode ? 'test-bank' : 'wema-bank';
-        try {
-          const providersRes = await fetch('https://api.paystack.co/dedicated_account/available_providers', {
-            signal: AbortSignal.timeout(10_000),
-            headers: { Authorization: `Bearer ${paystackKey}` },
-          });
-          const providersJson = (await providersRes.json().catch(() => ({}))) as {
-            status?: boolean;
-            data?: Array<{ provider_slug?: string; bank_name?: string }>;
-          };
-          const slugs = (providersJson.data ?? [])
-            .map((p) => p.provider_slug)
-            .filter((s): s is string => typeof s === 'string' && s.length > 0);
-          if (slugs.length > 0) {
-            if (isTestMode && slugs.includes('test-bank')) {
-              preferredBank = 'test-bank';
-            } else if (!slugs.includes(preferredBank)) {
+        if (!isTestMode) {
+          try {
+            const providersRes = await fetch('https://api.paystack.co/dedicated_account/available_providers', {
+              signal: AbortSignal.timeout(10_000),
+              headers: { Authorization: `Bearer ${paystackKey}` },
+            });
+            const providersJson = (await providersRes.json().catch(() => ({}))) as {
+              status?: boolean;
+              data?: Array<{ provider_slug?: string; bank_name?: string }>;
+            };
+            const slugs = (providersJson.data ?? [])
+              .map((p) => p.provider_slug)
+              .filter((s): s is string => typeof s === 'string' && s.length > 0);
+            if (slugs.length > 0 && !slugs.includes(preferredBank)) {
               preferredBank = slugs[0];
             }
+          } catch {
+            // Fall back to wema-bank in live mode
           }
-        } catch {
-          // Fall back to test-bank (test mode) or wema-bank (live mode)
         }
 
         const dvaRes = await fetch('https://api.paystack.co/dedicated_account', {

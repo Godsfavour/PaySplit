@@ -25594,51 +25594,83 @@ function createApiApp() {
     try {
       const uid = req.user.uid;
       const { email, firstName, lastName, phone } = req.body;
-      const fullName = `${String(firstName ?? "PaySplit").trim()} ${String(lastName ?? "Customer").trim()}`.trim();
+      const safeFirstName = String(firstName ?? "PaySplit").trim() || "PaySplit";
+      const safeLastName = String(lastName ?? "Customer").trim() || "Customer";
+      const fullName = `${safeFirstName} ${safeLastName}`.trim();
+      const rawPhone = String(phone ?? "+2348000000000").trim();
+      const safePhone = rawPhone.startsWith("+") ? rawPhone : rawPhone.startsWith("0") ? `+234${rawPhone.slice(1).replace(/\D/g, "")}` : `+${rawPhone.replace(/\D/g, "") || "2348000000000"}`;
       const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
-      if (paystackKey && paystackKey.startsWith("sk_test_")) {
-        try {
-          const customerRes = await fetch("https://api.paystack.co/customer", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${paystackKey}`,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              email: email ?? req.user.email,
-              first_name: firstName ?? "PaySplit",
-              last_name: lastName ?? "Customer",
-              phone: phone ?? "+2348000000000"
-            })
+      const hasPaystackKey = Boolean(paystackKey && (paystackKey.startsWith("sk_test_") || paystackKey.startsWith("sk_live_")));
+      const isTestMode = Boolean(paystackKey?.startsWith("sk_test_"));
+      if (hasPaystackKey && paystackKey) {
+        const customerEmail = String(email ?? req.user.email ?? "").trim();
+        const customerRes = await fetch("https://api.paystack.co/customer", {
+          method: "POST",
+          signal: AbortSignal.timeout(15e3),
+          headers: {
+            Authorization: `Bearer ${paystackKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            email: customerEmail,
+            first_name: safeFirstName,
+            last_name: safeLastName,
+            phone: safePhone
+          })
+        });
+        const customerJson = await customerRes.json().catch(() => ({}));
+        if (!customerRes.ok || !customerJson.status || !customerJson.data?.customer_code) {
+          res.status(customerRes.status === 401 ? 401 : 422).json({
+            error: customerJson.message ? `Paystack customer error: ${customerJson.message}` : "Unable to register customer with Paystack."
           });
-          const customerJson = await customerRes.json();
-          if (customerRes.ok && customerJson.status && customerJson.data?.customer_code) {
-            const dvaRes = await fetch("https://api.paystack.co/dedicated_account", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${paystackKey}`,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                customer: customerJson.data.customer_code,
-                preferred_bank: "wema-bank"
-              })
-            });
-            const dvaJson = await dvaRes.json();
-            if (dvaRes.ok && dvaJson.status && dvaJson.data?.account_number) {
-              res.json({
-                bankName: dvaJson.data.bank?.name ?? "Wema Bank",
-                accountName: dvaJson.data.account_name ?? `PaySplit / ${fullName}`,
-                accountNumber: dvaJson.data.account_number,
-                provisioningStatus: "Provisioned",
-                provider: "paystack_dva",
-                providerReference: `PSK_DVA_${dvaJson.data.id ?? customerJson.data.customer_code}`
-              });
-              return;
-            }
-          }
-        } catch {
+          return;
         }
+        let preferredBank = isTestMode ? "test-bank" : "wema-bank";
+        if (!isTestMode) {
+          try {
+            const providersRes = await fetch("https://api.paystack.co/dedicated_account/available_providers", {
+              signal: AbortSignal.timeout(1e4),
+              headers: { Authorization: `Bearer ${paystackKey}` }
+            });
+            const providersJson = await providersRes.json().catch(() => ({}));
+            const slugs = (providersJson.data ?? []).map((p) => p.provider_slug).filter((s) => typeof s === "string" && s.length > 0);
+            if (slugs.length > 0 && !slugs.includes(preferredBank)) {
+              preferredBank = slugs[0];
+            }
+          } catch {
+          }
+        }
+        const dvaRes = await fetch("https://api.paystack.co/dedicated_account", {
+          method: "POST",
+          signal: AbortSignal.timeout(15e3),
+          headers: {
+            Authorization: `Bearer ${paystackKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            customer: customerJson.data.customer_code,
+            preferred_bank: preferredBank,
+            first_name: safeFirstName,
+            last_name: safeLastName,
+            phone: safePhone
+          })
+        });
+        const dvaJson = await dvaRes.json().catch(() => ({}));
+        if (dvaRes.ok && dvaJson.status && dvaJson.data?.account_number) {
+          res.json({
+            bankName: dvaJson.data.bank?.name ?? (isTestMode ? "Test Bank" : "Wema Bank"),
+            accountName: dvaJson.data.account_name ?? `PaySplit / ${fullName}`,
+            accountNumber: dvaJson.data.account_number,
+            provisioningStatus: "Provisioned",
+            provider: "paystack_dva",
+            providerReference: `PSK_DVA_${dvaJson.data.id ?? customerJson.data.customer_code}`
+          });
+          return;
+        }
+        res.status(dvaRes.status === 401 ? 401 : 422).json({
+          error: dvaJson.message ? `Paystack Dedicated Virtual Account error: ${dvaJson.message}` : "Paystack could not provision a Dedicated Virtual Account for this key."
+        });
+        return;
       }
       res.json({
         bankName: "PaySplit Assessment MFB",
@@ -25661,15 +25693,21 @@ function createApiApp() {
         return;
       }
       const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
-      if (paystackKey && paystackKey.startsWith("sk_test_")) {
+      if (paystackKey && (paystackKey.startsWith("sk_test_") || paystackKey.startsWith("sk_live_"))) {
         try {
           const resolveRes = await fetch(
             `https://api.paystack.co/bank/resolve?account_number=${encodeURIComponent(digits)}&bank_code=${encodeURIComponent(bankCode)}`,
-            { headers: { Authorization: `Bearer ${paystackKey}` } }
+            {
+              signal: AbortSignal.timeout(1e4),
+              headers: { Authorization: `Bearer ${paystackKey}` }
+            }
           );
           const json = await resolveRes.json();
           if (resolveRes.ok && json.status && json.data?.account_name) {
-            res.json({ accountName: json.data.account_name, provider: "paystack_sandbox" });
+            res.json({
+              accountName: json.data.account_name,
+              provider: paystackKey.startsWith("sk_test_") ? "paystack_sandbox" : "paystack_live"
+            });
             return;
           }
         } catch {
@@ -25697,10 +25735,11 @@ function createApiApp() {
         }
         const idempotencyKey = `adm_${import_node_crypto.default.randomBytes(8).toString("hex")}`;
         const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
-        if (paystackKey && paystackKey.startsWith("sk_test_") && email) {
+        if (paystackKey && (paystackKey.startsWith("sk_test_") || paystackKey.startsWith("sk_live_")) && email) {
           try {
             const initRes = await fetch("https://api.paystack.co/transaction/initialize", {
               method: "POST",
+              signal: AbortSignal.timeout(12e3),
               headers: {
                 Authorization: `Bearer ${paystackKey}`,
                 "Content-Type": "application/json"
@@ -25717,7 +25756,7 @@ function createApiApp() {
               res.json({
                 confirmed: true,
                 confirmedAmountKobo: amountKobo,
-                provider: "paystack_sandbox",
+                provider: paystackKey.startsWith("sk_test_") ? "paystack_sandbox" : "paystack_live",
                 providerReference: initJson.data.reference,
                 idempotencyKey
               });
