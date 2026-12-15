@@ -1116,7 +1116,7 @@ export function SetupChecklistModal({
                     type="text"
                     value={ruleName}
                     onChange={(e) => setRuleName(e.target.value)}
-                    placeholder="e.g Payment for gbese"
+                    placeholder="e.g. Monthly Rent Reserve"
                     maxLength={80}
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/15"
                   />

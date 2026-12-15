@@ -848,7 +848,7 @@ export function OnboardingKycView({
                           aria-label={`Enter 11-digit ${nigeriaMethod}`}
                           value={nigeriaIdentifier}
                           onChange={(e) => setNigeriaIdentifier(e.target.value.replace(/\D/g, '').slice(0, 11))}
-                          placeholder="e.g,. 22234918239"
+                          placeholder="e.g., 22234918239"
                           className="w-full px-3.5 py-3 text-sm font-mono-tabular text-slate-900 placeholder:text-slate-400 border border-slate-200 rounded-lg focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/20"
                         />
                         <p className="mt-2.5 text-xs text-slate-500 leading-relaxed">

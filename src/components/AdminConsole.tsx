@@ -27,6 +27,7 @@ import type {
   UserProfile,
 } from '../domain/types.ts';
 import { logOut } from '../lib/firebase.ts';
+import { sanitizeAvatarUrl } from '../lib/safeUrl.ts';
 import {
   loadAdminOverviewData,
   loadCustomerWorkspace,
@@ -427,9 +428,9 @@ export function AdminConsole({
               aria-label="Open administrator profile menu"
               className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer"
             >
-              {adminProfile.photoDataUrl || adminUser.photoURL ? (
+              {sanitizeAvatarUrl(adminProfile.photoDataUrl || adminUser.photoURL) ? (
                 <img
-                  src={adminProfile.photoDataUrl || adminUser.photoURL || ''}
+                  src={sanitizeAvatarUrl(adminProfile.photoDataUrl || adminUser.photoURL)}
                   alt={adminDisplayName}
                   referrerPolicy="no-referrer"
                   className="w-6 h-6 rounded-full object-cover shrink-0"

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { updateProfile } from 'firebase/auth';
+import { validateStrongPassword } from '../domain/passwordPolicy.ts';
 import type { UserProfile } from '../domain/types.ts';
 import { changeAccountPassword, logOut, requestPasswordReset } from '../lib/firebase.ts';
+import { sanitizeAvatarUrl } from '../lib/safeUrl.ts';
 import { updateUserProfile } from '../services/paysplitService.ts';
 
 interface AdminSettingsViewProps {
@@ -84,7 +86,7 @@ export function AdminSettingsView({
     return (adminProfile.email || adminUser.email || 'A').slice(0, 2).toUpperCase();
   }, [adminProfile.firstName, adminProfile.lastName, adminProfile.email, adminUser.email]);
 
-  const avatarSrc = adminProfile.photoDataUrl || adminUser.photoURL || '';
+  const avatarSrc = sanitizeAvatarUrl(adminProfile.photoDataUrl || adminUser.photoURL);
   const createdDateLabel = useMemo(
     () => formatIsoDate(adminProfile.createdAt, adminUser.metadata?.creationTime),
     [adminProfile.createdAt, adminUser.metadata?.creationTime],
@@ -135,8 +137,9 @@ export function AdminSettingsView({
       setPwdError('Enter your current password.');
       return;
     }
-    if (newPassword.length < 8) {
-      setPwdError('New password must be at least 8 characters.');
+    const pwdErrorMsg = validateStrongPassword(newPassword);
+    if (pwdErrorMsg) {
+      setPwdError(pwdErrorMsg);
       return;
     }
     if (newPassword !== confirmPassword) {

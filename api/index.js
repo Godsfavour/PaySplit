@@ -24955,24 +24955,75 @@ async function verifyFirebaseIdToken(token) {
     admin: Boolean(payload.admin)
   };
 }
+var MAX_RATE_BUCKETS = 1e4;
 var rateBucket = /* @__PURE__ */ new Map();
+function pruneRateBuckets(now) {
+  if (rateBucket.size < MAX_RATE_BUCKETS) return;
+  for (const [k, v] of rateBucket.entries()) {
+    if (now > v.resetAt) rateBucket.delete(k);
+  }
+  if (rateBucket.size >= MAX_RATE_BUCKETS) {
+    const firstKey = rateBucket.keys().next().value;
+    if (firstKey) rateBucket.delete(firstKey);
+  }
+}
 function rateLimit(maxRequests, windowMs) {
   return (req, res, next) => {
-    const key = `${req.ip}:${req.path}`;
+    const key = `${req.ip || "unknown"}:${req.path}`;
     const now = Date.now();
     const entry = rateBucket.get(key);
     if (!entry || now > entry.resetAt) {
+      pruneRateBuckets(now);
       rateBucket.set(key, { count: 1, resetAt: now + windowMs });
       next();
       return;
     }
     if (entry.count >= maxRequests) {
+      const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1e3));
+      res.setHeader("Retry-After", String(retryAfter));
       res.status(429).json({ error: "Too many requests. Please wait before retrying." });
       return;
     }
     entry.count += 1;
     next();
   };
+}
+var LOGIN_GUARD_WINDOW_MS = 15 * 60 * 1e3;
+var LOGIN_GUARD_MAX_FAILS = 5;
+var loginAttempts = /* @__PURE__ */ new Map();
+function getLoginAttemptKey(req, email) {
+  const emailHash = import_node_crypto.default.createHash("sha256").update(email.trim().toLowerCase()).digest("hex").slice(0, 24);
+  return `${req.ip || "unknown"}:${emailHash}`;
+}
+function pruneLoginAttempts(now) {
+  if (loginAttempts.size < MAX_RATE_BUCKETS) return;
+  for (const [k, v] of loginAttempts.entries()) {
+    if (now > v.resetAt) loginAttempts.delete(k);
+  }
+}
+function isSameOriginAllowed(req) {
+  const originHeader = req.headers.origin;
+  if (!originHeader || typeof originHeader !== "string") {
+    return true;
+  }
+  try {
+    const originUrl = new URL(originHeader);
+    const forwardedHost = String(req.headers["x-forwarded-host"] ?? "").split(",")[0].trim();
+    const hostHeader = forwardedHost || String(req.headers.host ?? "").trim();
+    const allowedHosts = /* @__PURE__ */ new Set();
+    if (hostHeader) allowedHosts.add(hostHeader.toLowerCase());
+    const appUrlEnv = process.env.APP_URL?.trim();
+    if (appUrlEnv) {
+      try {
+        allowedHosts.add(new URL(appUrlEnv).host.toLowerCase());
+      } catch {
+      }
+    }
+    if (allowedHosts.size === 0) return true;
+    return allowedHosts.has(originUrl.host.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 async function requireAuth(req, res, next) {
   const header = req.headers.authorization;
@@ -25017,8 +25068,12 @@ function deterministicAccountNumber(uid) {
 }
 var KYC_SESSION_TTL_MS = 15 * 60 * 1e3;
 var kycSessions = /* @__PURE__ */ new Map();
+var EPHEMERAL_KYC_SESSION_KEY = import_node_crypto.default.randomBytes(32);
 function getSessionEncryptionKey() {
-  const seed = process.env.KYC_SESSION_SECRET?.trim() || process.env.DOJAH_SECRET_KEY?.trim() || firebase_applet_config_default.apiKey;
+  const seed = process.env.KYC_SESSION_SECRET?.trim() || process.env.DOJAH_SECRET_KEY?.trim();
+  if (!seed) {
+    return EPHEMERAL_KYC_SESSION_KEY;
+  }
   return import_node_crypto.default.createHash("sha256").update(`paysplit_kyc_session:${seed}`).digest();
 }
 function sealKycSession(session) {
@@ -25244,7 +25299,30 @@ function recordWebhookDeposit(deposit) {
 }
 function createApiApp() {
   const app = (0, import_express.default)();
+  app.disable("x-powered-by");
   app.set("trust proxy", true);
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=()");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    if (req.secure || req.headers["x-forwarded-proto"] === "https") {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
+  app.use("/api", (req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.path !== "/providers/paystack/webhook") {
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && !isSameOriginAllowed(req)) {
+        res.status(403).json({ error: "Forbidden: Cross-origin request blocked." });
+        return;
+      }
+      rateLimit(120, 6e4)(req, res, next);
+      return;
+    }
+    next();
+  });
   app.use(
     import_express.default.json({
       limit: "5mb",
@@ -25259,6 +25337,52 @@ function createApiApp() {
   app.get("/api/openapi.json", (_req, res) => {
     res.json(OPENAPI_SPEC);
   });
+  app.post("/api/auth/guard", rateLimit(25, 6e4), (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const action = typeof body.action === "string" ? body.action : "";
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    if (!email || email.length > 160 || !["precheck", "fail", "success"].includes(action)) {
+      res.status(400).json({ error: "Valid action and email are required." });
+      return;
+    }
+    const now = Date.now();
+    pruneLoginAttempts(now);
+    const key = getLoginAttemptKey(req, email);
+    if (action === "success") {
+      loginAttempts.delete(key);
+      res.json({ allowed: true });
+      return;
+    }
+    const existing = loginAttempts.get(key);
+    if (existing && now <= existing.resetAt && existing.fails >= LOGIN_GUARD_MAX_FAILS) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1e3));
+      res.setHeader("Retry-After", String(retryAfterSeconds));
+      res.status(429).json({
+        allowed: false,
+        retryAfterSeconds,
+        error: `Too many failed sign-in attempts. Please wait ${Math.ceil(retryAfterSeconds / 60)} minute(s) before trying again.`
+      });
+      return;
+    }
+    if (action === "fail") {
+      if (!existing || now > existing.resetAt) {
+        loginAttempts.set(key, { fails: 1, resetAt: now + LOGIN_GUARD_WINDOW_MS });
+      } else {
+        existing.fails += 1;
+        if (existing.fails >= LOGIN_GUARD_MAX_FAILS) {
+          const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1e3));
+          res.setHeader("Retry-After", String(retryAfterSeconds));
+          res.status(429).json({
+            allowed: false,
+            retryAfterSeconds,
+            error: `Too many failed sign-in attempts. Please wait ${Math.ceil(retryAfterSeconds / 60)} minute(s) before trying again.`
+          });
+          return;
+        }
+      }
+    }
+    res.json({ allowed: true });
+  });
   app.post("/api/providers/dojah/nigeria/initiate", rateLimit(10, 6e4), requireAuth, async (req, res) => {
     try {
       const config2 = getDojahConfig();
@@ -25268,12 +25392,15 @@ function createApiApp() {
         });
         return;
       }
-      const { idType, identifier, phone } = req.body;
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const idType = typeof body.idType === "string" ? body.idType : "";
+      const identifier = typeof body.identifier === "string" ? body.identifier : "";
+      const phone = typeof body.phone === "string" ? body.phone.slice(0, 32) : "";
       if (idType !== "BVN" && idType !== "NIN") {
         res.status(400).json({ error: "idType must be BVN or NIN" });
         return;
       }
-      const digits = String(identifier ?? "").replace(/\D/g, "");
+      const digits = identifier.replace(/\D/g, "");
       if (digits.length !== 11) {
         res.status(400).json({ error: `${idType} must be exactly 11 digits` });
         return;
@@ -25613,17 +25740,21 @@ function createApiApp() {
   app.post("/api/providers/paystack/provision-account", rateLimit(10, 6e4), requireAuth, async (req, res) => {
     try {
       const uid = req.user.uid;
-      const { email, firstName, lastName, phone } = req.body;
-      const safeFirstName = String(firstName ?? "PaySplit").trim() || "PaySplit";
-      const safeLastName = String(lastName ?? "Customer").trim() || "Customer";
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const safeFirstName = (typeof body.firstName === "string" ? body.firstName : "PaySplit").trim().slice(0, 80) || "PaySplit";
+      const safeLastName = (typeof body.lastName === "string" ? body.lastName : "Customer").trim().slice(0, 80) || "Customer";
       const fullName = `${safeFirstName} ${safeLastName}`.trim();
-      const rawPhone = String(phone ?? "+2348000000000").trim();
+      const rawPhone = (typeof body.phone === "string" ? body.phone : "+2348000000000").trim().slice(0, 30);
       const safePhone = rawPhone.startsWith("+") ? rawPhone : rawPhone.startsWith("0") ? `+234${rawPhone.slice(1).replace(/\D/g, "")}` : `+${rawPhone.replace(/\D/g, "") || "2348000000000"}`;
       const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
       const hasPaystackKey = Boolean(paystackKey && (paystackKey.startsWith("sk_test_") || paystackKey.startsWith("sk_live_")));
       const isTestMode = Boolean(paystackKey?.startsWith("sk_test_"));
       if (hasPaystackKey && paystackKey) {
-        const customerEmail = String(email ?? req.user.email ?? "").trim();
+        const customerEmail = String(req.user.email ?? "").trim();
+        if (!customerEmail) {
+          res.status(400).json({ error: "A verified account email is required to provision a salary account." });
+          return;
+        }
         const customerRes = await fetch("https://api.paystack.co/customer", {
           method: "POST",
           signal: AbortSignal.timeout(15e3),
@@ -25706,10 +25837,11 @@ function createApiApp() {
   });
   app.post("/api/providers/paystack/resolve-account", rateLimit(20, 6e4), requireAuth, async (req, res) => {
     try {
-      const { accountNumber, bankCode } = req.body;
-      const digits = String(accountNumber ?? "").replace(/\D/g, "");
-      if (digits.length !== 10 || !bankCode) {
-        res.status(400).json({ error: "10-digit account number and bank code are required." });
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const digits = (typeof body.accountNumber === "string" ? body.accountNumber : "").replace(/\D/g, "");
+      const bankCode = typeof body.bankCode === "string" ? body.bankCode.trim() : "";
+      if (digits.length !== 10 || !bankCode || bankCode.length > 20 || !/^[a-zA-Z0-9_-]+$/.test(bankCode)) {
+        res.status(400).json({ error: "10-digit account number and valid bank code are required." });
         return;
       }
       const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
@@ -26080,7 +26212,7 @@ function createApiApp() {
           }
         );
         const verifyJson = await verifyRes.json().catch(() => ({}));
-        if (verifyRes.ok && verifyJson.status && verifyJson.data?.status === "success" && verifyJson.data?.reference === bodyRef && verifyJson.data?.amount === bodyData.amount) {
+        if (verifyRes.ok && verifyJson.status && verifyJson.data?.status === "success" && verifyJson.data?.reference === bodyRef && verifyJson.data?.amount === bodyData.amount && (!verifyJson.data?.currency || String(verifyJson.data.currency).toUpperCase() === "NGN")) {
           valid = true;
         }
       } catch {

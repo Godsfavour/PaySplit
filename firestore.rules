@@ -93,7 +93,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && (!('phoneCountryCode' in data) || (data.phoneCountryCode is string && data.phoneCountryCode.size() <= 8))
-        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000))
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 150000 && (data.photoDataUrl == '' || data.photoDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$'))))
         && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
         && data.onboardingCompleted is bool
         && (!('expectedSalaryDate' in data) || (data.expectedSalaryDate is string && data.expectedSalaryDate.size() <= 20))
@@ -458,8 +458,8 @@ service cloud.firestore {
     // --- Collection Rules ---
 
     match /profiles/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(uid) && (isAdmin() || (isVerifiedUser() && isOwner(uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(uid)
         && isOwner(uid)
@@ -507,10 +507,10 @@ service cloud.firestore {
     match /kycVerifications/{kycId} {
       allow get: if isValidId(kycId) && (
         isAdmin()
-        || (resource == null && isOwner(kycId))
-        || (resource != null && isOwner(existing().uid))
+        || (resource == null && isVerifiedUser() && isOwner(kycId))
+        || (resource != null && isVerifiedUser() && isOwner(existing().uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(kycId)
         && isValidKycVerification(incoming())
@@ -538,8 +538,8 @@ service cloud.firestore {
     }
 
     match /salaryAccounts/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(uid) && (isAdmin() || (isVerifiedUser() && isOwner(uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(uid)
         && isOwner(uid)
@@ -571,8 +571,8 @@ service cloud.firestore {
     }
 
     match /wallets/{walletId} {
-      allow get: if isValidId(walletId) && (isOwner(existing().uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(walletId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(walletId)
         && isValidWallet(incoming())
@@ -604,8 +604,8 @@ service cloud.firestore {
     }
 
     match /beneficiaries/{beneficiaryId} {
-      allow get: if isValidId(beneficiaryId) && (isOwner(existing().uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(beneficiaryId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(beneficiaryId)
         && isValidBeneficiary(incoming())
@@ -638,10 +638,10 @@ service cloud.firestore {
     match /splitRules/{ruleId} {
       allow get: if isValidId(ruleId) && (
         isAdmin()
-        || (resource == null && isSignedIn() && ruleId.matches('^' + request.auth.uid + '_(wallet|beneficiary)_[a-zA-Z0-9_\\-]+$'))
-        || (resource != null && isOwner(existing().uid))
+        || (resource == null && isVerifiedUser() && ruleId.matches('^' + request.auth.uid + '_(wallet|beneficiary)_[a-zA-Z0-9_\\-]+$'))
+        || (resource != null && isVerifiedUser() && isOwner(existing().uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(ruleId)
         && isValidSplitRule(incoming())
@@ -678,10 +678,10 @@ service cloud.firestore {
     match /salaryPayments/{paymentId} {
       allow get: if isValidId(paymentId) && (
         isAdmin()
-        || (resource == null && isSignedIn() && paymentId.matches('^pay_' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
-        || (resource != null && isOwner(existing().uid))
+        || (resource == null && isVerifiedUser() && paymentId.matches('^pay_' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+        || (resource != null && isVerifiedUser() && isOwner(existing().uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(paymentId)
         && isValidSalaryPayment(incoming())
@@ -718,10 +718,10 @@ service cloud.firestore {
     match /splitExecutions/{executionId} {
       allow get: if isValidId(executionId) && (
         isAdmin()
-        || (resource == null && isSignedIn() && executionId.matches('^exec_(auto|man)_' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
-        || (resource != null && isOwner(existing().uid))
+        || (resource == null && isVerifiedUser() && executionId.matches('^exec_(auto|man)_' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+        || (resource != null && isVerifiedUser() && isOwner(existing().uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(executionId)
         && isValidSplitExecution(incoming())
@@ -754,8 +754,8 @@ service cloud.firestore {
     }
 
     match /splitExecutionItems/{itemId} {
-      allow get: if isValidId(itemId) && (isOwner(existing().uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(itemId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(itemId)
         && isValidSplitExecutionItem(incoming())
@@ -767,8 +767,8 @@ service cloud.firestore {
     }
 
     match /transactions/{txId} {
-      allow get: if isValidId(txId) && (isOwner(existing().uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(txId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(txId)
         && isValidTransaction(incoming())
@@ -804,7 +804,7 @@ service cloud.firestore {
         isAdmin()
         || (
           resource == null
-          && isSignedIn()
+          && isVerifiedUser()
           && (
             accountId in [
               'ext_clearing_' + request.auth.uid,
@@ -819,9 +819,9 @@ service cloud.firestore {
             )
           )
         )
-        || (resource != null && isOwner(existing().uid))
+        || (resource != null && isVerifiedUser() && isOwner(existing().uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(accountId)
         && isValidLedgerAccount(incoming())
@@ -849,8 +849,8 @@ service cloud.firestore {
     }
 
     match /ledgerEntries/{entryId} {
-      allow get: if isValidId(entryId) && (isOwner(existing().uid) || isAdmin());
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow get: if isValidId(entryId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().uid)));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(entryId)
         && isValidLedgerEntry(incoming())
@@ -863,10 +863,10 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && (
         isAdmin()
-        || (resource == null && isSignedIn() && notificationId.matches('^notif_' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
-        || (resource != null && isOwner(existing().uid))
+        || (resource == null && isVerifiedUser() && notificationId.matches('^notif_' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+        || (resource != null && isVerifiedUser() && isOwner(existing().uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(notificationId)
         && isValidNotification(incoming())

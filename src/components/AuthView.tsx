@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Eye, EyeOff, Globe, MailCheck, Star, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { UserProfile } from '../domain/types.ts';
+import { validateStrongPassword } from '../domain/passwordPolicy.ts';
 import {
   logOut,
   loginWithEmail,
@@ -153,22 +154,53 @@ export function AuthView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   });
 
+  async function callAuthGuard(action: 'precheck' | 'fail' | 'success', targetEmail: string): Promise<string | null> {
+    try {
+      const res = await fetch('/api/auth/guard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, email: targetEmail }),
+      });
+      if (res.status === 429) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        return data.error || 'Too many failed attempts. Please wait before trying again.';
+      }
+    } catch {
+      // Do not break auth flow if offline/transient error
+    }
+    return null;
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setNotice('');
 
     if (tab === 'forgot') {
-      if (!email.trim()) {
+      const trimmedEmail = email.trim();
+      if (!trimmedEmail) {
         setError('Enter your registered email address.');
         return;
       }
       setLoading(true);
       try {
-        await requestPasswordReset(email.trim());
-        setNotice('Password reset instructions have been sent to your email address.');
+        const blockedMsg = await callAuthGuard('precheck', trimmedEmail);
+        if (blockedMsg) {
+          setError(blockedMsg);
+          return;
+        }
+        await requestPasswordReset(trimmedEmail);
+        setNotice('If an account exists for that email, password reset instructions have been sent.');
       } catch (err) {
-        setError(formatAuthError(err));
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('auth/too-many-requests')) {
+          setError('Too many attempts. Please wait a moment before trying again.');
+        } else if (msg.includes('auth/invalid-email')) {
+          setError('Enter a valid email address.');
+        } else {
+          // Neutral anti-enumeration message when user record does not exist
+          setNotice('If an account exists for that email, password reset instructions have been sent.');
+        }
       } finally {
         setLoading(false);
       }
@@ -184,8 +216,9 @@ export function AuthView({
         setError('Email address is required.');
         return;
       }
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters long.');
+      const passwordError = validateStrongPassword(password);
+      if (passwordError) {
+        setError(passwordError);
         return;
       }
       setLoading(true);
@@ -205,11 +238,24 @@ export function AuthView({
       return;
     }
 
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError('Email and password are required.');
+      return;
+    }
+
     setLoading(true);
     try {
-      await loginWithEmail(email.trim(), password, rememberMe);
+      const blockedMsg = await callAuthGuard('precheck', trimmedEmail);
+      if (blockedMsg) {
+        setError(blockedMsg);
+        return;
+      }
+      await loginWithEmail(trimmedEmail, password, rememberMe);
+      void callAuthGuard('success', trimmedEmail);
     } catch (err) {
-      setError(formatAuthError(err));
+      const guardErr = await callAuthGuard('fail', trimmedEmail);
+      setError(guardErr ?? formatAuthError(err));
     } finally {
       setLoading(false);
     }

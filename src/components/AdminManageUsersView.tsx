@@ -33,6 +33,7 @@ import type {
   Wallet,
   WalletAccentColor,
 } from '../domain/types.ts';
+import { sanitizeAvatarUrl } from '../lib/safeUrl.ts';
 import {
   adminDeleteBeneficiary,
   adminInitiateSalaryPayIn,
@@ -1085,9 +1086,9 @@ export function AdminManageUsersView({
           {/* Profile Header Banner Card */}
           <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/70 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
-              {detailProfile.photoDataUrl ? (
+              {sanitizeAvatarUrl(detailProfile.photoDataUrl) ? (
                 <img
-                  src={detailProfile.photoDataUrl}
+                  src={sanitizeAvatarUrl(detailProfile.photoDataUrl)}
                   alt={`${detailProfile.firstName} ${detailProfile.lastName}`}
                   className="w-14 h-14 rounded-full object-cover border border-slate-200 shrink-0"
                 />

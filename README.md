@@ -45,7 +45,7 @@ Follow these steps to test the full customer journey from onboarding to automate
 1. Copy your PaySplit Dedicated Virtual Account number from the dashboard.
 2. Open Paystack's test transfer simulator: **https://demobank.paystackintegrations.com/**
 3. Enter your virtual account number and send a test NGN transfer.
-4. Paystack sends a `charge.success` webhook to PaySplit (you can also click **Sync Deposits** on the dashboard for instant sync). PaySplit credits your salary account, executes your active split rules in priority order, posts balanced double-entry ledger entries, and updates your dashboard.
+4. Paystack sends a `charge.success` webhook to PaySplit and PaySplit automatically syncs settled deposits in the background, credits your salary account, executes your active split rules in priority order, posts balanced double-entry ledger entries, and updates your dashboard.
 
 ![PaySplit Customer Dashboard](src/assets/images/paysplit_customer_dashboard_1797302434774.jpg)
 
@@ -84,6 +84,27 @@ PaySplit is built so **no code changes are required** when moving from sandbox t
 2. **Priority Waterfall Execution:** Incoming deposits run through active split rules from highest priority (`P1`) downward. If remaining funds cannot satisfy a rule, it is cleanly skipped or capped without failing the batch.
 3. **Double-Entry Accounting & Idempotency:** Every deposit, wallet allocation, payout, and reversal records balanced debit/credit journal entries with idempotency keys to prevent duplicate payouts from webhook retries.
 4. **Server-Side Secret Isolation:** All Paystack and Dojah API keys stay on the backend (`/api/providers/...`); the browser authenticates API requests using short-lived Firebase ID tokens.
+
+---
+
+## Security Architecture & Hardening
+
+PaySplit includes defense-in-depth protections across authentication, API routes, database rules, and client rendering:
+
+- **Login & Session Security:**
+  - **Strong Password Policy:** Enforces at least 8 characters including uppercase, lowercase, and numeric characters during registration and password updates.
+  - **Brute-Force Lockout (`POST /api/auth/guard`):** Automatically locks out repeated failed login or password-reset attempts after 5 consecutive failures for 15 minutes (`HTTP 429` with `Retry-After`).
+  - **Anti-Enumeration Password Resets:** Returns neutral confirmation messages on forgot-password requests so attackers cannot probe registered email addresses.
+  - **Automatic Idle Session Timeout:** Signs out inactive verified sessions automatically after **15 minutes** on `/admin` and **30 minutes** on the customer dashboard.
+  - **Email Verification Gate:** Blocks dashboard access, Firestore queries, and backend API requests until the user's email address is verified.
+- **API, Webhook & Transport Hardening:**
+  - **Cross-Origin & Rate Protection:** Rejects cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests (`403`) on `/api/*` (excluding signed Paystack webhooks) and enforces bounded sliding-window rate limiting.
+  - **Strict Input & Token Binding:** Validates request payload types to block object/type-confusion injection, seals temporary KYC verification sessions with AES-256-GCM using cryptographically random keys, and derives virtual account provisioning emails authoritatively from the verified Firebase ID token.
+  - **Hardened HTTP Headers:** Disables `x-powered-by` and sets `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, HSTS, and `Cache-Control: no-store` on API responses.
+  - **Signed Webhook Verification:** Validates Paystack `charge.success` webhooks via timing-safe HMAC-SHA512 verification against exact raw request bytes and enforces NGN currency validation.
+- **Database & Client Rendering Protection:**
+  - **Strict Firestore Security Rules (`firestore.rules`):** Enforces verified-owner access on customer records, isolated admin access (`admins/{uid}`), immutable double-entry ledger entries and audit logs, and default-deny on unmatched paths.
+  - **Safe Media Rendering:** Validates and sanitizes profile avatar URLs across both Firestore rules and UI components, allowing only `https:` URLs or raster `PNG`/`JPEG`/`WEBP` data URLs.
 
 ---
 

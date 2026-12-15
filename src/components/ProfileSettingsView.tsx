@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { formatKoboToNaira, parseNairaInputToKobo } from '../domain/currency.ts';
+import { validateStrongPassword } from '../domain/passwordPolicy.ts';
 import type {
   KycVerification,
   NotificationChannelPrefs,
@@ -24,6 +25,7 @@ import type {
   Wallet,
 } from '../domain/types.ts';
 import { changeAccountPassword, requestPasswordReset } from '../lib/firebase.ts';
+import { sanitizeAvatarUrl } from '../lib/safeUrl.ts';
 import { updateUserProfile } from '../services/paysplitService.ts';
 import { OnboardingKycView } from './OnboardingKycView.tsx';
 
@@ -279,7 +281,7 @@ export function ProfileSettingsView({
     [profile.createdAt, user.metadata?.creationTime],
   );
   const userInitials = `${profile.firstName?.[0] ?? ''}${profile.lastName?.[0] ?? ''}`.toUpperCase() || 'U';
-  const avatarSrc = profile.photoDataUrl || user.photoURL || '';
+  const avatarSrc = sanitizeAvatarUrl(profile.photoDataUrl || user.photoURL);
   const hasPasswordProvider = user.providerData.some((p) => p.providerId === 'password');
 
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -386,8 +388,9 @@ export function ProfileSettingsView({
       setPwdError('Enter your current password.');
       return;
     }
-    if (newPwd.length < 8) {
-      setPwdError('New password must be at least 8 characters.');
+    const pwdErrorMsg = validateStrongPassword(newPwd);
+    if (pwdErrorMsg) {
+      setPwdError(pwdErrorMsg);
       return;
     }
     if (newPwd !== confirmPwd) {
@@ -1036,7 +1039,7 @@ export function ProfileSettingsView({
                   </div>
                   <div>
                     <label htmlFor="pwd-new" className="block text-xs font-medium text-slate-700 mb-1">
-                      New Password (min 8 characters)
+                      New Password (8+ chars, upper/lowercase &amp; number)
                     </label>
                     <input
                       id="pwd-new"

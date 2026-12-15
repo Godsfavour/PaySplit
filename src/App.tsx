@@ -6,7 +6,7 @@ import { CustomerWorkspace } from './components/CustomerWorkspace.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
 import type { UserProfile } from './domain/types.ts';
-import { auth } from './lib/firebase.ts';
+import { auth, logOut } from './lib/firebase.ts';
 import { checkIsAdmin, ensureUserProfile } from './services/paysplitService.ts';
 
 type ViewMode = 'landing' | 'auth' | 'app';
@@ -124,6 +124,30 @@ export default function App() {
     });
     return unsub;
   }, [hydrateUser]);
+
+  // Automatic idle session timeout (15 min on /admin, 30 min on customer workspace)
+  useEffect(() => {
+    if (!user || !user.emailVerified) return;
+
+    const timeoutMs = onAdminRoute ? 15 * 60 * 1000 : 30 * 60 * 1000;
+    let timerId: number | undefined;
+
+    const resetTimer = () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        void logOut();
+      }, timeoutMs);
+    };
+
+    const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const;
+    events.forEach((evt) => window.addEventListener(evt, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      events.forEach((evt) => window.removeEventListener(evt, resetTimer));
+    };
+  }, [user, onAdminRoute]);
 
   async function handleRefreshAuth(): Promise<boolean> {
     if (!auth.currentUser) return false;

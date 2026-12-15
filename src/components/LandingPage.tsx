@@ -263,7 +263,7 @@ export function LandingPage({ onGetStarted, onSignIn }: LandingPageProps) {
                 Live Kobo Split Breakdown
               </h2>
               <p className="mt-2 text-sm text-slate-600 max-w-2xl">
-                Test how PaySplit evaluates percentage and fixed rules in ascending priority. Percentage rules compute from the original confirmed salary; fixed rules never partially execute.
+                See how PaySplit evaluates percentage and fixed rules in ascending priority. Percentage rules compute from the original confirmed salary; fixed rules never partially execute.
               </p>
             </div>
             <div className="w-full md:w-72">

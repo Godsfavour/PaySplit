@@ -15,9 +15,7 @@ import {
   LayoutDashboard,
   Menu,
   Plane,
-  PlayCircle,
   Plus,
-  RefreshCw,
   Search,
   Settings,
   Shield,
@@ -27,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { formatKoboToNaira, parseNairaInputToKobo } from '../domain/currency.ts';
+import { formatKoboToNaira } from '../domain/currency.ts';
 import type {
   Beneficiary,
   KycVerification,
@@ -44,6 +42,7 @@ import type {
   Wallet,
 } from '../domain/types.ts';
 import { logOut } from '../lib/firebase.ts';
+import { sanitizeAvatarUrl } from '../lib/safeUrl.ts';
 import { exportStatementPdf } from '../services/exportService.ts';
 import {
   loadCustomerWorkspace,
@@ -239,15 +238,7 @@ export function CustomerWorkspace({
   const [showSetupChecklistModal, setShowSetupChecklistModal] = useState(false);
   const [checklistInitialStep, setChecklistInitialStep] = useState<ChecklistStepNumber>(1);
 
-  // Sandbox pay-in simulator modal for verified customers
-  const [simDepositInput, setSimDepositInput] = useState('600000');
-  const [simBusy, setSimBusy] = useState(false);
   const [provisionBusy, setProvisionBusy] = useState(false);
-  const [paystackSyncBusy, setPaystackSyncBusy] = useState(false);
-  const [paystackSyncFeedback, setPaystackSyncFeedback] = useState<{
-    type: 'success' | 'info' | 'error';
-    message: string;
-  } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const paystackSyncPromiseRef = useRef<Promise<void> | null>(null);
@@ -293,96 +284,64 @@ export function CustomerWorkspace({
     void refreshWorkspace();
   }, [refreshWorkspace]);
 
-  const syncIncomingPaystackDeposits = useCallback(
-    async (manual = false) => {
-      const activeAccount = salaryAccountRef.current;
-      if (!activeAccount || activeAccount.provider !== 'paystack_dva') return;
+  const syncIncomingPaystackDeposits = useCallback(async () => {
+    const activeAccount = salaryAccountRef.current;
+    if (!activeAccount || activeAccount.provider !== 'paystack_dva') return;
+    if (paystackSyncPromiseRef.current) return;
 
-      if (paystackSyncPromiseRef.current) {
-        if (!manual) return;
-        await paystackSyncPromiseRef.current.catch(() => {});
-      }
-
-      if (manual) {
-        setPaystackSyncBusy(true);
-        setPaystackSyncFeedback(null);
-      }
-
-      const run = (async () => {
-        try {
-          const deposits = await syncPaystackDvaDeposits({
-            accountNumber: activeAccount.accountNumber,
-            providerReference: activeAccount.providerReference,
-            triggerRequery: manual,
-          });
-          const existingRefs = new Set<string>();
-          for (const p of salaryPaymentsRef.current) {
-            if (p.reference) existingRefs.add(p.reference);
-            if (p.idempotencyKey?.startsWith('psk_dva_')) {
-              existingRefs.add(p.idempotencyKey.slice('psk_dva_'.length));
-            }
+    const run = (async () => {
+      try {
+        const deposits = await syncPaystackDvaDeposits({
+          accountNumber: activeAccount.accountNumber,
+          providerReference: activeAccount.providerReference,
+        });
+        const existingRefs = new Set<string>();
+        for (const p of salaryPaymentsRef.current) {
+          if (p.reference) existingRefs.add(p.reference);
+          if (p.idempotencyKey?.startsWith('psk_dva_')) {
+            existingRefs.add(p.idempotencyKey.slice('psk_dva_'.length));
           }
+        }
 
-          let syncedCount = 0;
-          let syncedTotalKobo = 0;
-          for (const dep of deposits) {
-            if (existingRefs.has(dep.reference) || attemptedPaystackRefsRef.current.has(dep.reference)) {
+        let syncedCount = 0;
+        for (const dep of deposits) {
+          if (existingRefs.has(dep.reference) || attemptedPaystackRefsRef.current.has(dep.reference)) {
+            continue;
+          }
+          attemptedPaystackRefsRef.current.add(dep.reference);
+          try {
+            await processConfirmedSalaryPaymentAndSplit({
+              targetUid: user.uid,
+              initiatedBy: 'user',
+              initiatedByUid: user.uid,
+              amountKobo: dep.amountKobo,
+              provider: 'paystack_sandbox',
+              providerReference: dep.reference,
+              idempotencyKey: `psk_dva_${dep.reference}`,
+            });
+            syncedCount += 1;
+          } catch (err) {
+            if (err instanceof Error && err.message.includes('Duplicate salary payment')) {
               continue;
             }
-            attemptedPaystackRefsRef.current.add(dep.reference);
-            try {
-              await processConfirmedSalaryPaymentAndSplit({
-                targetUid: user.uid,
-                initiatedBy: 'user',
-                initiatedByUid: user.uid,
-                amountKobo: dep.amountKobo,
-                provider: 'paystack_sandbox',
-                providerReference: dep.reference,
-                idempotencyKey: `psk_dva_${dep.reference}`,
-              });
-              syncedCount += 1;
-              syncedTotalKobo += dep.amountKobo;
-            } catch (err) {
-              if (err instanceof Error && err.message.includes('Duplicate salary payment')) {
-                continue;
-              }
-              attemptedPaystackRefsRef.current.delete(dep.reference);
-              throw err;
-            }
+            attemptedPaystackRefsRef.current.delete(dep.reference);
+            throw err;
           }
-
-          if (syncedCount > 0) {
-            await refreshWorkspace();
-            setPaystackSyncFeedback({
-              type: 'success',
-              message: `Synced ${syncedCount} deposit${syncedCount === 1 ? '' : 's'} (${formatKoboToNaira(syncedTotalKobo)}) and ran active split rules.`,
-            });
-          } else if (manual) {
-            setPaystackSyncFeedback({
-              type: 'info',
-              message:
-                deposits.length > 0
-                  ? `Up to date — all ${deposits.length} Paystack transfer(s) to ${activeAccount.accountNumber} are already recorded.`
-                  : `No settled Paystack transfers found for ${activeAccount.accountNumber} yet.`,
-            });
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : 'Unable to sync Paystack deposits.';
-          setError(message);
-          if (manual) {
-            setPaystackSyncFeedback({ type: 'error', message });
-          }
-        } finally {
-          paystackSyncPromiseRef.current = null;
-          if (manual) setPaystackSyncBusy(false);
         }
-      })();
 
-      paystackSyncPromiseRef.current = run;
-      await run;
-    },
-    [user.uid, refreshWorkspace],
-  );
+        if (syncedCount > 0) {
+          await refreshWorkspace();
+        }
+      } catch {
+        // Silent background sync; explicit transfers remain unaffected
+      } finally {
+        paystackSyncPromiseRef.current = null;
+      }
+    })();
+
+    paystackSyncPromiseRef.current = run;
+    await run;
+  }, [user.uid, refreshWorkspace]);
 
   const syncFnRef = useRef(syncIncomingPaystackDeposits);
   useEffect(() => {
@@ -396,14 +355,14 @@ export function CustomerWorkspace({
   useEffect(() => {
     if (loading || paystackDvaProvider !== 'paystack_dva' || !paystackDvaNumber) return;
 
-    void syncFnRef.current(false);
+    void syncFnRef.current();
 
     const intervalId = window.setInterval(() => {
-      void syncFnRef.current(false);
+      void syncFnRef.current();
     }, 15_000);
 
     const handleFocus = () => {
-      void syncFnRef.current(false);
+      void syncFnRef.current();
     };
     window.addEventListener('focus', handleFocus);
 
@@ -620,40 +579,7 @@ export function CustomerWorkspace({
     setTimeout(() => setCopiedAccount(false), 2000);
   }
 
-  async function handleSandboxDeposit(e: React.FormEvent) {
-    e.preventDefault();
-    setError('');
-    let amountKobo = 0;
-    try {
-      amountKobo = parseNairaInputToKobo(simDepositInput);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid Naira amount.');
-      return;
-    }
-    if (amountKobo <= 0) {
-      setError('Enter a positive salary amount.');
-      return;
-    }
-    setSimBusy(true);
-    try {
-      const ref = `SBX_SAL_${Date.now().toString(36).toUpperCase()}`;
-      await processConfirmedSalaryPaymentAndSplit({
-        targetUid: user.uid,
-        initiatedBy: 'user',
-        initiatedByUid: user.uid,
-        amountKobo,
-        provider: 'assessment_demo',
-        providerReference: ref,
-        idempotencyKey: `usr_${user.uid.slice(0, 8)}_${Date.now()}`,
-      });
-      await refreshWorkspace();
-      setShowAccountModal(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Deposit simulation failed.');
-    } finally {
-      setSimBusy(false);
-    }
-  }
+  const safeAvatarUrl = sanitizeAvatarUrl(profile.photoDataUrl || user.photoURL);
 
   const topNavItems: Array<{
     id: CustomerTab;
@@ -774,9 +700,9 @@ export function CustomerWorkspace({
               aria-label="Open account profile modal"
               className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer"
             >
-              {profile.photoDataUrl || user.photoURL ? (
+              {safeAvatarUrl ? (
                 <img
-                  src={profile.photoDataUrl || user.photoURL || ''}
+                  src={safeAvatarUrl}
                   alt={profile.firstName}
                   className="w-6 h-6 rounded-full object-cover shrink-0"
                 />
@@ -1838,7 +1764,7 @@ export function CustomerWorkspace({
         </main>
       )}
 
-      {/* Salary Account Details & Sandbox Deposit Modal */}
+      {/* Salary Account Details Modal */}
       {showAccountModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50">
           <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-xl">
@@ -1846,7 +1772,12 @@ export function CustomerWorkspace({
               <div>
                 <h3 className="text-base font-bold text-slate-900">Dedicated Salary Collection Account</h3>
                 <p className="text-xs text-slate-500">
-                  {salaryAccount?.provisioningStatus ?? 'Not Provisioned'} · {salaryPayments.length} confirmed deposit(s)
+                  {salaryAccount?.provisioningStatus === 'Provisioned'
+                    ? 'Active'
+                    : salaryAccount?.provisioningStatus === 'Assessment Demo'
+                      ? 'Demo Account'
+                      : 'Not Provisioned'}{' '}
+                  · {salaryPayments.length} confirmed deposit(s)
                 </p>
               </div>
               <button
@@ -1877,61 +1808,7 @@ export function CustomerWorkspace({
                     </button>
                   </div>
                   <div className="text-xs text-slate-700">{salaryAccount.accountName}</div>
-                  {salaryAccount.provider === 'paystack_dva' && (
-                    <div className="pt-2 border-t border-slate-200/80 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-500">
-                          Incoming Paystack DVA transfers sync &amp; split automatically.
-                        </span>
-                        <button
-                          type="button"
-                          disabled={paystackSyncBusy}
-                          onClick={() => void syncIncomingPaystackDeposits(true)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-100 disabled:opacity-50 cursor-pointer shrink-0"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${paystackSyncBusy ? 'animate-spin' : ''}`} />
-                          {paystackSyncBusy ? 'Syncing...' : 'Sync Deposits'}
-                        </button>
-                      </div>
-                      {paystackSyncFeedback && (
-                        <div
-                          className={`p-2.5 rounded-lg text-[11px] border ${
-                            paystackSyncFeedback.type === 'error'
-                              ? 'bg-red-50 border-red-200 text-red-700'
-                              : paystackSyncFeedback.type === 'success'
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                : 'bg-sky-50 border-sky-200 text-sky-800'
-                          }`}
-                        >
-                          {paystackSyncFeedback.message}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
-
-                <form onSubmit={handleSandboxDeposit} className="p-4 rounded-xl bg-[#F6FAFE] border border-sky-100 space-y-3">
-                  <label htmlFor="sim-dep-modal" className="block text-xs font-semibold text-slate-800">
-                    Test Confirmed Salary Deposit (Assessment Sandbox · NGN)
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="sim-dep-modal"
-                      type="text"
-                      value={simDepositInput}
-                      onChange={(e) => setSimDepositInput(e.target.value)}
-                      className="flex-1 px-3 py-2 text-sm font-mono-tabular bg-white border border-slate-200 rounded-lg"
-                    />
-                    <button
-                      type="submit"
-                      disabled={simBusy}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#33A7F5] text-white rounded-lg hover:bg-[#2295E8] disabled:opacity-50 cursor-pointer"
-                    >
-                      <PlayCircle className="w-4 h-4" />
-                      {simBusy ? 'Processing...' : 'Confirm & Split'}
-                    </button>
-                  </div>
-                </form>
 
                 <div className="flex items-center justify-between pt-1">
                   <button
@@ -1942,7 +1819,7 @@ export function CustomerWorkspace({
                     }}
                     className="text-xs font-semibold text-[#33A7F5] hover:underline cursor-pointer"
                   >
-                    Run Manual Split Now →
+                    Manage Split Rules →
                   </button>
                   <button
                     type="button"
@@ -2020,9 +1897,9 @@ export function CustomerWorkspace({
                 {/* Header: Avatar, Full Name + Tier, Completeness Badge, Close */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    {profile.photoDataUrl || user.photoURL ? (
+                    {safeAvatarUrl ? (
                       <img
-                        src={profile.photoDataUrl || user.photoURL || ''}
+                        src={safeAvatarUrl}
                         alt={`${profile.firstName} ${profile.lastName}`}
                         className="w-10 h-10 rounded-full object-cover shrink-0"
                       />
