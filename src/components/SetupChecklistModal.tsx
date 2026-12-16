@@ -1050,7 +1050,18 @@ export function SetupChecklistModal({
                 )}
 
                 {!resolvingAccount && resolveError && (
-                  <div className="text-xs text-red-600">{resolveError}</div>
+                  <div className="space-y-2">
+                    <div className="text-xs text-amber-700">{resolveError}</div>
+                    <input
+                      id="checklist-ben-account-name"
+                      type="text"
+                      value={resolvedAccountName}
+                      onChange={(e) => setResolvedAccountName(e.target.value)}
+                      placeholder="Enter account holder name manually"
+                      maxLength={120}
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#33A7F5] focus:ring-2 focus:ring-[#33A7F5]/15"
+                    />
+                  </div>
                 )}
 
                 <div className="space-y-1.5">

@@ -114,4 +114,14 @@ describe('Security Hardening & Auth Protection', () => {
       expect(res.status).toBe(401);
     });
   });
+
+  it('uses Paystack-compatible Nigerian bank codes for MFBs and commercial banks', async () => {
+    const { NIGERIAN_BANKS } = await import('../types.ts');
+    const byName = new Map(NIGERIAN_BANKS.map((b) => [b.name, b.code]));
+    expect(byName.get('Moniepoint MFB')).toBe('50515');
+    expect(byName.get('PalmPay')).toBe('999991');
+    expect(byName.get('Globus Bank')).toBe('00103');
+    expect(byName.get('Rubies Microfinance Bank')).toBe('125');
+    expect(byName.get('Sparkle Microfinance Bank')).toBe('51310');
+  });
 });

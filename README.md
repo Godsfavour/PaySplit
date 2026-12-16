@@ -11,7 +11,7 @@
 | **Live App (Customer Portal)** | https://payspliter.vercel.app/ |
 | **Admin Console** | https://payspliter.vercel.app/admin |
 | **Code Repository** | https://github.com/Godsfavour/PaySplit |
-| **Walkthrough Demo Video (3–5 min)** | [Watch Product Walkthrough on YouTube *(Placeholder — Replace with Final Link)*](https://youtube.com/watch?v=DEMO_VIDEO_PLACEHOLDER) |
+| **Walkthrough Demo Video (3–5 min)** | [Watch Product Walkthrough *(Placeholder — Replace with Final Link)*](https://drive.google.com/file/d/1-W9aUUa3H9URBh_6lXNi1dtoJnwUM3aZ/view?usp=drivesdk9) |
 
 ---
 
@@ -29,7 +29,20 @@ Follow these steps to test the full customer journey from onboarding to automate
    - **Test OTP:** `1234` *(PaySplit automatically enables Sandbox Simulated OTP mode when Dojah sandbox SMS credits are zero).*
 5. Complete the **Biometric Liveness** step by capturing a quick selfie with your webcam.
 
-![PaySplit KYC Verification](src/assets/images/paysplit_kyc_verification_1797302434666.jpg)
+**KYC Step-by-Step Screenshots:**
+
+- **BVN Verification:**
+  ![BVN Verification](src/assets/images/bvn.png)
+
+- **BVN OTP Verification:**
+  ![BVN OTP](src/assets/images/bvn_otp.png)
+
+- **OTP Verification:**
+  ![OTP Verification](src/assets/images/otp.png)
+
+- **Biometric Liveness Check:**
+  ![Liveness Check](src/assets/images/liveness_check.png)
+
 
 ### 2. Provision Your Dedicated Salary Account
 - After KYC approval, click **Provision Salary Account** (or follow the setup checklist).
@@ -39,7 +52,7 @@ Follow these steps to test the full customer journey from onboarding to automate
 1. Open the **Destination** tab to create savings **Wallets** (e.g., *Rent Reserve*, *Emergency Fund*) and add external **Beneficiaries** using the searchable Nigerian bank list (including GTBank, Access, Zenith, Moniepoint, PalmPay, OPay, Kuda, and more).
 2. Open **Split Rules** and create priority-ordered rules (`P1`, `P2`, `P3`...) using either **Fixed Amount (NGN)** or **Percentage (%)** allocations.
 
-![PaySplit Wallets and Split Rules](src/assets/images/paysplit_split_rules_1797302436048.jpg)
+![PaySplit Wallets and Split Rules](src/assets/images/splitrules.png)
 
 ### 4. Fund the Account in Sandbox & Watch the Auto-Split
 1. Copy your PaySplit Dedicated Virtual Account number from the dashboard.
@@ -47,7 +60,7 @@ Follow these steps to test the full customer journey from onboarding to automate
 3. Enter your virtual account number and send a test NGN transfer.
 4. Paystack sends a `charge.success` webhook to PaySplit and PaySplit automatically syncs settled deposits in the background, credits your salary account, executes your active split rules in priority order, posts balanced double-entry ledger entries, and updates your dashboard.
 
-![PaySplit Customer Dashboard](src/assets/images/paysplit_customer_dashboard_1797302434774.jpg)
+![PaySplit Customer Dashboard](src/assets/images/user_dashboard.png)
 
 ### 5. Export Branded PDF Statements & Receipts
 - Click **Export** on the Dashboard or **Export Statement PDF** under **Transactions** to download a formatted PDF statement featuring the **Paysplit** top-left logo, bold account owner name, summary metrics, and bordered transaction tables.
@@ -59,7 +72,7 @@ Follow these steps to test the full customer journey from onboarding to automate
 
 The isolated admin portal lives at **https://payspliter.vercel.app/admin** *(accessible only to authorized admin accounts configured in Firestore `admins/{uid}`)*.
 
-![PaySplit Admin Console](src/assets/images/paysplit_admin_console_1797302436810.jpg)
+![PaySplit Admin Console](src/assets/images/admin.png)
 
 **What Administrators Can Do:**
 - **Platform Overview & KPIs:** Monitor total enrolled employees, KYC verification rates, pending identity reviews, and total salary volume disbursed.

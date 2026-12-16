@@ -454,7 +454,6 @@ export function DestinationsView({
   const [benAccountName, setBenAccountName] = useState('');
   const [benNarration, setBenNarration] = useState('');
   const [benLookupBusy, setBenLookupBusy] = useState(false);
-  const [benLookupProvider, setBenLookupProvider] = useState('');
   const [benLookupError, setBenLookupError] = useState('');
   const [benFormError, setBenFormError] = useState('');
   const [benBusy, setBenBusy] = useState(false);
@@ -518,7 +517,6 @@ export function DestinationsView({
     setBenLabel('');
     setBenAccountName('');
     setBenNarration('');
-    setBenLookupProvider('');
     setBenLookupError('');
     setBenFormError('');
     setBenModalOpen(true);
@@ -532,7 +530,6 @@ export function DestinationsView({
     setBenLabel(b.name);
     setBenAccountName(b.accountName);
     setBenNarration(b.narration ?? '');
-    setBenLookupProvider('');
     setBenLookupError('');
     setBenFormError('');
     setBenModalOpen(true);
@@ -567,7 +564,6 @@ export function DestinationsView({
         const res = await resolveNigerianBankAccount(digits, benBankCode);
         if (cancelled) return;
         setBenAccountName(res.accountName);
-        setBenLookupProvider(res.provider);
         setBenLabel((prev) => (prev.trim() ? prev : res.accountName));
       } catch (err) {
         if (cancelled) return;
@@ -596,7 +592,6 @@ export function DestinationsView({
     try {
       const res = await resolveNigerianBankAccount(digits, benBankCode);
       setBenAccountName(res.accountName);
-      setBenLookupProvider(res.provider);
       if (!benLabel.trim()) {
         setBenLabel(res.accountName);
       }
@@ -2318,10 +2313,7 @@ export function DestinationsView({
                   {benAccountName && !benLookupError && (
                     <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#16A34A]">
                       <Check className="w-3.5 h-3.5" />
-                      <span>
-                        {benAccountName}
-                        {benLookupProvider ? ` (${benLookupProvider})` : ''}
-                      </span>
+                      <span>{benAccountName}</span>
                     </div>
                   )}
                   {benLookupError && (

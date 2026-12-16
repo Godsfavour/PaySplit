@@ -1265,34 +1265,64 @@ export function createApiApp() {
       }
 
       const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
-      if (paystackKey && (paystackKey.startsWith('sk_test_') || paystackKey.startsWith('sk_live_'))) {
+      if (!paystackKey || (!paystackKey.startsWith('sk_test_') && !paystackKey.startsWith('sk_live_'))) {
+        res.status(400).json({ error: 'PAYSTACK_SECRET_KEY is not configured on the server. Add your Paystack Secret Key in Environment Variables.' });
+        return;
+      }
+
+      let paystackMessage = '';
+      try {
+        const resolveRes = await fetch(
+          `https://api.paystack.co/bank/resolve?account_number=${encodeURIComponent(digits)}&bank_code=${encodeURIComponent(bankCode)}`,
+          {
+            signal: AbortSignal.timeout(10_000),
+            headers: { Authorization: `Bearer ${paystackKey}` },
+          },
+        );
+        const json = (await resolveRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          message?: string;
+          data?: { account_name?: string };
+        };
+        if (resolveRes.ok && json.status && json.data?.account_name) {
+          res.json({
+            accountName: json.data.account_name,
+            provider: paystackKey.startsWith('sk_test_') ? 'paystack_sandbox' : 'paystack_live',
+          });
+          return;
+        }
+        paystackMessage = typeof json.message === 'string' && json.message.trim() ? json.message.trim() : 'Account resolution failed';
+      } catch (err) {
+        paystackMessage = err instanceof Error ? err.message : 'Paystack account verification request timed out or failed.';
+      }
+
+      // Try Dojah live/sandbox as secondary resolver if configured
+      const dojah = getDojahConfig();
+      if (dojah) {
         try {
-          const resolveRes = await fetch(
-            `https://api.paystack.co/bank/resolve?account_number=${encodeURIComponent(digits)}&bank_code=${encodeURIComponent(bankCode)}`,
-            {
-              signal: AbortSignal.timeout(10_000),
-              headers: { Authorization: `Bearer ${paystackKey}` },
-            },
+          const dojahRes = await dojahRequest<{
+            entity?: { account_name?: string };
+          }>(
+            dojah,
+            `/api/v1/general/account?account_number=${encodeURIComponent(digits)}&bank_code=${encodeURIComponent(bankCode)}`,
           );
-          const json = (await resolveRes.json()) as { status?: boolean; data?: { account_name?: string } };
-          if (resolveRes.ok && json.status && json.data?.account_name) {
+          const resolvedName = dojahRes.data?.entity?.account_name?.trim();
+          if (dojahRes.ok && resolvedName) {
             res.json({
-              accountName: json.data.account_name,
-              provider: paystackKey.startsWith('sk_test_') ? 'paystack_sandbox' : 'paystack_live',
+              accountName: resolvedName,
+              provider: dojah.providerMode,
             });
             return;
           }
         } catch {
-          // Fall back cleanly below
+          // Continue to error return
         }
       }
 
-      res.json({
-        accountName: `Verified Sandbox Account (${digits.slice(-4)})`,
-        provider: 'assessment_demo',
-      });
-    } catch {
-      res.status(500).json({ error: 'Account lookup failed.' });
+      res.status(422).json({ error: paystackMessage || 'Could not resolve account name from bank API. Verify the account number and bank.' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected server error during account lookup.';
+      res.status(500).json({ error: msg });
     }
   });
 

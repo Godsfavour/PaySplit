@@ -25845,6 +25845,8 @@ function createApiApp() {
         return;
       }
       const paystackKey = process.env.PAYSTACK_SECRET_KEY?.trim();
+      let paystackMessage = "";
+      let paystackRateLimited = false;
       if (paystackKey && (paystackKey.startsWith("sk_test_") || paystackKey.startsWith("sk_live_"))) {
         try {
           const resolveRes = await fetch(
@@ -25854,7 +25856,7 @@ function createApiApp() {
               headers: { Authorization: `Bearer ${paystackKey}` }
             }
           );
-          const json = await resolveRes.json();
+          const json = await resolveRes.json().catch(() => ({}));
           if (resolveRes.ok && json.status && json.data?.account_name) {
             res.json({
               accountName: json.data.account_name,
@@ -25862,13 +25864,32 @@ function createApiApp() {
             });
             return;
           }
+          paystackMessage = typeof json.message === "string" ? json.message.trim() : "";
+          paystackRateLimited = resolveRes.status === 429 || /limit|rate/i.test(paystackMessage);
+        } catch {
+          paystackMessage = "Paystack account verification request timed out.";
+        }
+      }
+      const dojah = getDojahConfig();
+      if (dojah && dojah.providerMode === "dojah_live") {
+        try {
+          const dojahRes = await dojahRequest(
+            dojah,
+            `/api/v1/general/account?account_number=${encodeURIComponent(digits)}&bank_code=${encodeURIComponent(bankCode)}`
+          );
+          const resolvedName = dojahRes.data?.entity?.account_name?.trim();
+          if (dojahRes.ok && resolvedName) {
+            res.json({
+              accountName: resolvedName,
+              provider: "dojah_live"
+            });
+            return;
+          }
         } catch {
         }
       }
-      res.json({
-        accountName: `Verified Sandbox Account (${digits.slice(-4)})`,
-        provider: "assessment_demo"
-      });
+      const errorMessage = !paystackKey ? "Automatic bank lookup requires PAYSTACK_SECRET_KEY on the server. Enter the account holder name manually." : paystackRateLimited ? "Paystack daily test lookup limit reached. Enter the account holder name manually." : paystackMessage ? `Could not resolve account name (${paystackMessage}). Verify the bank & account number or enter the name manually.` : "Could not resolve account name from bank provider. Enter the account holder name manually.";
+      res.status(paystackRateLimited ? 429 : 422).json({ error: errorMessage });
     } catch {
       res.status(500).json({ error: "Account lookup failed." });
     }
